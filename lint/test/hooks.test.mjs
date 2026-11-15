@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,6 +54,17 @@ test('hooks: a clean commit goes through', (t) => {
   const commit = tryCommit(repo.root, 'add b');
   assert.equal(commit.code, 0, commit.output);
   assert.equal(commitCount(repo), '2', 'the commit should exist');
+});
+
+test('hooks: a clean commit goes through when whatever was reading its output has gone away', async (t) => {
+  const repo = repoWithHooks(t);
+  repo.write('a.ts', 'export const a = 1;\nexport const b = 2;\n');
+  repo.git('add', '-A');
+  const commit = spawn('git', ['commit', '-q', '-m', 'add b'], { cwd: repo.root, env: isolatedGitEnv });
+  commit.stdout.destroy();
+  commit.stderr.destroy();
+  await once(commit, 'exit');
+  assert.equal(commitCount(repo), '2', 'the verdict must not depend on the output being read');
 });
 
 test('hooks: a commit message with an attribution trailer is rejected', (t) => {

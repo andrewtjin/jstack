@@ -16,12 +16,15 @@ if (!lintArguments) {
   process.exit(1);
 }
 
-const lint = spawnSync(process.execPath, [cliPath, ...lintArguments(hookArguments)], { stdio: 'inherit' });
-if (lint.status === 0) process.exit(0);
+const blockedByStatus = {
+  1: 'diff-lint: commit blocked. Fix the lines listed above and commit again.',
+  other: 'diff-lint: commit blocked because the linter itself failed. This is a tooling fault, not a fault in the change. Report it; do not bypass the hook.',
+};
 
-console.error(
-  lint.status === 1
-    ? 'diff-lint: commit blocked. Fix the lines listed above and commit again.'
-    : 'diff-lint: commit blocked because the linter itself failed. This is a tooling fault, not a fault in the change. Report it; do not bypass the hook.',
-);
-process.exit(1);
+const lint = spawnSync(process.execPath, [cliPath, ...lintArguments(hookArguments)], { encoding: 'utf8', maxBuffer: Infinity });
+// The linter's output is captured so a reader that stops listening cannot change the verdict.
+for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
+process.stdout.write(lint.stdout ?? '');
+process.stderr.write(lint.stderr ?? '');
+if (lint.status !== 0) process.stderr.write(`${blockedByStatus[lint.status] ?? blockedByStatus.other}\n`);
+process.exitCode = lint.status === 0 ? 0 : 1;
