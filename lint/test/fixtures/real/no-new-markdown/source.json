@@ -1,0 +1,12 @@
+{
+  "synthetic": false,
+  "repo": "card-battleship",
+  "commit": "3d94e99e9bda56d647ed12db7c8639284fca0108",
+  "path": "packages/ai/tests/BRAIN-COVERAGE.md",
+  "lines": "1-8",
+  "storedAs": "BRAIN-COVERAGE.md.fixture, renamed to .md when the test repository is built",
+  "correction": "the repo declares its coverage maps in .diff-lint.json markdownAllow before the file is added",
+  "expected": [
+    "packages/ai/tests/BRAIN-COVERAGE.md:1:no-new-markdown"
+  ]
+}

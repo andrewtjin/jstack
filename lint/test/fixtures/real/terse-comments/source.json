@@ -1,0 +1,19 @@
+{
+  "synthetic": false,
+  "repo": "card-battleship",
+  "commit": "3d94e99e9bda56d647ed12db7c8639284fca0108",
+  "path": "packages/ai/src/estimation.ts",
+  "lines": "33-46",
+  "storedAs": "estimation.ts.fixture, renamed to .ts when the test repository is built",
+  "failsBecause": "five JSDoc comments in a file outside docCommentsAllow; lines 8-10 are one three-line JSDoc",
+  "correction":"the same interface with the JSDoc removed; the field names carry the meaning",
+  "expected": [
+    "packages/ai/src/estimation.ts:2:terse-comments",
+    "packages/ai/src/estimation.ts:4:terse-comments",
+    "packages/ai/src/estimation.ts:6:terse-comments",
+    "packages/ai/src/estimation.ts:8:terse-comments",
+    "packages/ai/src/estimation.ts:9:terse-comments",
+    "packages/ai/src/estimation.ts:10:terse-comments",
+    "packages/ai/src/estimation.ts:12:terse-comments"
+  ]
+}

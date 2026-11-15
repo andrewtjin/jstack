@@ -1,0 +1,101 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isolatedGitEnv, makeRepo } from './helpers.mjs';
+
+const installerPath = fileURLToPath(new URL('../bin/install-hooks.mjs', import.meta.url));
+
+function install(...args) {
+  const result = spawnSync(process.execPath, [installerPath, ...args], { env: isolatedGitEnv, encoding: 'utf8' });
+  return { code: result.status, output: result.stdout + result.stderr };
+}
+
+function tryCommit(directory, message) {
+  const git = (...args) => spawnSync('git', args, { cwd: directory, env: isolatedGitEnv, encoding: 'utf8' });
+  git('add', '-A');
+  const result = git('commit', '-m', message);
+  return { code: result.status, output: result.stdout + result.stderr };
+}
+
+function commitCount(repo) {
+  return repo.git('rev-list', '--count', 'HEAD').trim();
+}
+
+function repoWithBaseCommit(t) {
+  const repo = makeRepo(t);
+  repo.write('a.ts', 'export const a = 1;\n');
+  repo.commitAll('base');
+  return repo;
+}
+
+function repoWithHooks(t) {
+  const repo = repoWithBaseCommit(t);
+  const installed = install(repo.root);
+  assert.equal(installed.code, 0, installed.output);
+  return repo;
+}
+
+test('hooks: a commit that adds a comment is rejected with the rule and line named', (t) => {
+  const repo = repoWithHooks(t);
+  repo.write('a.ts', 'export const a = 1;\nexport const b = 2; /** tail */\n');
+  const commit = tryCommit(repo.root, 'add b');
+  assert.notEqual(commit.code, 0, 'the commit should be blocked');
+  assert.match(commit.output, /a\.ts:2: terse-comments/);
+  assert.equal(commitCount(repo), '1', 'no commit should have been created');
+});
+
+test('hooks: a clean commit goes through', (t) => {
+  const repo = repoWithHooks(t);
+  repo.write('a.ts', 'export const a = 1;\nexport const b = 2;\n');
+  const commit = tryCommit(repo.root, 'add b');
+  assert.equal(commit.code, 0, commit.output);
+  assert.equal(commitCount(repo), '2', 'the commit should exist');
+});
+
+test('hooks: a commit message with an attribution trailer is rejected', (t) => {
+  const repo = repoWithHooks(t);
+  repo.write('b.ts', 'export const b = 2;\n');
+  const commit = tryCommit(repo.root, 'add b\n\nCo-Authored-By: Claude <noreply@anthropic.com>');
+  assert.notEqual(commit.code, 0, 'the commit should be blocked');
+  assert.match(commit.output, /no-ai-attribution/);
+  assert.equal(commitCount(repo), '1', 'no commit should have been created');
+});
+
+test('hooks: a commit made in a linked worktree is covered by the main install', (t) => {
+  const repo = repoWithHooks(t);
+  const worktree = `${repo.root} linked`;
+  t.after(() => rmSync(worktree, { recursive: true, force: true }));
+  repo.git('worktree', 'add', '-q', '-b', 'side', worktree);
+  writeFileSync(join(worktree, 'a.ts'), 'export const a = 1;\nexport const c = 3; /** tail */\n');
+  const commit = tryCommit(worktree, 'add c');
+  assert.notEqual(commit.code, 0, 'the commit should be blocked');
+  assert.match(commit.output, /a\.ts:2: terse-comments/);
+});
+
+test('hooks: a hook this tool did not write is left alone and reported', (t) => {
+  const repo = repoWithBaseCommit(t);
+  const foreignHook = join(repo.root, '.git', 'hooks', 'pre-commit');
+  writeFileSync(foreignHook, '#!/bin/sh\nexit 0\n');
+  const installed = install(repo.root);
+  assert.equal(installed.code, 1, 'a skipped hook should make the installer exit 1');
+  assert.match(installed.output, /pre-commit: skipped/);
+  assert.equal(readFileSync(foreignHook, 'utf8'), '#!/bin/sh\nexit 0\n', 'the foreign hook should be untouched');
+  assert.ok(existsSync(join(repo.root, '.git', 'hooks', 'commit-msg')), 'the other hook should still be installed');
+});
+
+test('hooks: remove deletes the installed hooks so commits are unchecked again', (t) => {
+  const repo = repoWithHooks(t);
+  const removed = install('--remove', repo.root);
+  assert.equal(removed.code, 0, removed.output);
+  assert.ok(!existsSync(join(repo.root, '.git', 'hooks', 'pre-commit')), 'pre-commit should be gone');
+  repo.write('a.ts', 'export const a = 1;\nexport const b = 2; /** tail */\n');
+  assert.equal(tryCommit(repo.root, 'add b').code, 0, 'with hooks removed the commit is not checked');
+});
+
+test('hooks: a path that is not a repository exits 2', () => {
+  const result = install(join(fileURLToPath(new URL('.', import.meta.url)), 'no such repo'));
+  assert.equal(result.code, 2, result.output);
+});

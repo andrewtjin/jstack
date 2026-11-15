@@ -1,0 +1,7 @@
+export interface UnseenPool {
+  readonly counts: readonly number[];
+  readonly size: number;
+  readonly pips: number;
+  readonly ev: number;
+  readonly variance: number;
+}

@@ -1,0 +1,4 @@
+{
+  "markdownAllow": ["tasks/**", "deprecated/**"],
+  "attributionAllow": ["lint/test/**", "deprecated/**", "reports/lesson-mining.html"]
+}

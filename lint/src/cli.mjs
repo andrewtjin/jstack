@@ -1,0 +1,113 @@
+import { lintMessageFile, lintRepository } from './lint.mjs';
+import { formatJson, formatText } from './report.mjs';
+
+const exitClean = 0;
+const exitViolations = 1;
+const exitError = 2;
+
+const helpText = `diff-lint: fail only what a git diff adds. Old code never fails.
+
+Usage:
+  node bin/diff-lint.mjs [--staged | --worktree | --range <base>..<head>] [--repo <path>] [--json]
+  node bin/diff-lint.mjs --message-file <path>
+  node bin/diff-lint.mjs --help
+
+Modes:
+  --staged               the index against HEAD
+  --worktree             staged, unstaged and untracked (not ignored) files against HEAD (default)
+  --range <base>..<head> every commit in the range, each diffed against its first parent,
+                         plus each commit message; merge commits are checked by message only
+  --message-file <path>  only the attribution rule, on a commit message file (for a commit-msg hook);
+                         lines starting with # and everything below a scissors line are skipped
+
+Options:
+  --repo <path>  repository to check (default: current directory)
+  --json         print one JSON object instead of text
+
+Rules:
+  terse-comments      an added comment must be one terse line (JS/TS: .js .jsx .ts .tsx .mjs .cjs .mts .cts;
+                      Python: .py, needs python on PATH). An added comment passes only if it is:
+                      - a tool directive (eslint-disable, @ts-expect-error, noqa, type: ignore, ...), counted;
+                      - a license header: the comment lines starting on line 1 (line 2 after a shebang)
+                        mentioning copyright, license or SPDX, any length;
+                      - a // or # line comment of at most 100 characters that is not directly above or
+                        below another comment-only line (a trailing comment after code skips this test);
+                      - a one-line /* */ block of at most 100 characters;
+                      - a doc comment (/** */, docstring, bare string statement) in a file matching
+                        docCommentsAllow in .diff-lint.json: { "docCommentsAllow": ["src/public/**"] }.
+                      Only added lines fail; an old comment still counts as a neighbour.
+  no-ai-attribution   an added line in any text file, or a commit message, credits a code-generation tool
+                      (Co-Authored-By trailer, Claude-Session trailer, "Generated with" lines).
+                      Files that must quote such lines, like tests of this rule, are exempted with
+                      { "attributionAllow": ["test/**"] } in .diff-lint.json; commit messages never are.
+  no-new-markdown     the diff creates a .md, .mdx or .markdown file outside the allowlist:
+                      root README.md, CHANGELOG.md, LICENSE.md, and CLAUDE.md, AGENTS.md, SKILL.md anywhere.
+                      Extend it in <repo root>/.diff-lint.json: { "markdownAllow": ["docs/**"] }
+                      (globs: * within a path segment, ** across segments).
+
+Output:
+  one line per violation: path:line: rule-id: message   (range mode prefixes the commit: sha:path)
+  WARN lines, a summary line, then the extensions not checked for comments, the
+  number of allowed directives the diff added, and the number of allowed comments it added.
+
+Exit codes: 0 clean, 1 violations, 2 usage or internal error.`;
+
+class UsageError extends Error {}
+
+function parseArguments(argv) {
+  const options = { mode: null, range: null, repo: process.cwd(), json: false, messageFile: null, help: false };
+  const valueAfter = (index, flag) => {
+    const value = argv[index + 1];
+    if (value === undefined || value.startsWith('--')) throw new UsageError(`${flag} needs a value`);
+    return value;
+  };
+  const setMode = (mode) => {
+    if (options.mode !== null) throw new UsageError('choose one of --staged, --worktree, --range');
+    options.mode = mode;
+  };
+  for (let index = 0; index < argv.length; index += 1) {
+    const flag = argv[index];
+    if (flag === '--help' || flag === '-h') options.help = true;
+    else if (flag === '--staged') setMode('staged');
+    else if (flag === '--worktree') setMode('worktree');
+    else if (flag === '--range') {
+      setMode('range');
+      options.range = valueAfter(index, flag);
+      index += 1;
+      if (!/^[^-].*\.\..+$/.test(options.range)) throw new UsageError('--range needs <base>..<head>');
+    } else if (flag === '--repo') {
+      options.repo = valueAfter(index, flag);
+      index += 1;
+    } else if (flag === '--message-file') {
+      options.messageFile = valueAfter(index, flag);
+      index += 1;
+    } else if (flag === '--json') options.json = true;
+    else throw new UsageError(`unknown argument: ${flag}`);
+  }
+  if (options.messageFile !== null && options.mode !== null) throw new UsageError('--message-file cannot be combined with a diff mode');
+  options.mode ??= 'worktree';
+  return options;
+}
+
+export function run(argv) {
+  let options;
+  try {
+    options = parseArguments(argv);
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    process.stderr.write(`diff-lint: usage error: ${error.message}\nRun with --help for usage.\n`);
+    return exitError;
+  }
+  if (options.help) {
+    process.stdout.write(`${helpText}\n`);
+    return exitClean;
+  }
+  try {
+    const report = options.messageFile !== null ? lintMessageFile(options.messageFile) : lintRepository(options);
+    process.stdout.write(`${options.json ? formatJson(report) : formatText(report)}\n`);
+    return report.violations.length > 0 ? exitViolations : exitClean;
+  } catch (error) {
+    process.stderr.write(`diff-lint: error: ${error.message}\n`);
+    return exitError;
+  }
+}

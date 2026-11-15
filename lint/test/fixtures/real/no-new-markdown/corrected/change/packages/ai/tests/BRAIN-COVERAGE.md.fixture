@@ -1,0 +1,8 @@
+# Brain coverage map (L002-S6)
+
+Every heuristic component of the standard AI brain (design
+`card-battleship-orchestrator/reviews/loop-002-brain-design.md` §A–§C, as
+amended by the review dispositions recorded in that doc's AMENDMENTS section)
+mapped to ≥1 passing Vitest test. Maintained next to the tests it indexes;
+update it in the same commit as any test rename (RULES-COVERAGE.md culture —
+this table is part of the auditable contract, not an agent report).

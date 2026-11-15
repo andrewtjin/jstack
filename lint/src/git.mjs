@@ -1,0 +1,74 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseDiff } from './diff.mjs';
+
+const diffOptions = ['--no-color', '--no-ext-diff', '--no-textconv', '-M'];
+
+function runGit(root, args, input) {
+  const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 30, input });
+  if (result.error) throw new Error(`could not run git: ${result.error.message}`);
+  if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr.trim()}`);
+  return result.stdout;
+}
+
+export function repositoryRoot(repo) {
+  if (!existsSync(repo)) throw new Error(`repository path does not exist: ${repo}`);
+  return runGit(repo, ['rev-parse', '--show-toplevel']).trim();
+}
+
+function emptyTree(root) {
+  return runGit(root, ['hash-object', '-t', 'tree', '--stdin'], '').trim();
+}
+
+function baseCommit(root) {
+  const head = spawnSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { cwd: root, encoding: 'utf8' });
+  return head.status === 0 ? head.stdout.trim() : emptyTree(root);
+}
+
+function diffFiles(root, revisions, readContent) {
+  const nameStatus = runGit(root, ['diff', ...diffOptions, '--name-status', '-z', ...revisions]);
+  const patch = runGit(root, ['diff', ...diffOptions, '--unified=0', ...revisions]);
+  return parseDiff(nameStatus, patch).map((file) => ({ ...file, read: () => readContent(file.path) }));
+}
+
+function allLines(content) {
+  const lines = content.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  return new Map(lines.map((text, index) => [index + 1, text]));
+}
+
+function untrackedFiles(root) {
+  return runGit(root, ['ls-files', '--others', '--exclude-standard', '-z'])
+    .split('\0')
+    .filter((path) => path !== '' && !path.endsWith('/'))
+    .map((path) => ({ path, content: readFileSync(join(root, path), 'utf8') }))
+    .filter(({ content }) => !content.includes('\0'))
+    .map(({ path, content }) => ({ status: 'A', path, added: allLines(content), read: () => content }));
+}
+
+function stagedUnit(root) {
+  const files = diffFiles(root, ['--cached', baseCommit(root)], (path) => runGit(root, ['cat-file', 'blob', `:0:${path}`]));
+  return { commit: null, message: null, files };
+}
+
+function worktreeUnit(root) {
+  const tracked = diffFiles(root, [baseCommit(root)], (path) => readFileSync(join(root, path), 'utf8'));
+  return { commit: null, message: null, files: [...tracked, ...untrackedFiles(root)] };
+}
+
+function commitUnit(root, commit) {
+  const [, ...parents] = runGit(root, ['rev-list', '--parents', '-n', '1', commit]).trim().split(' ');
+  const message = runGit(root, ['log', '-1', '--format=%B', commit]);
+  if (parents.length > 1) return { commit, message, files: [] };
+  const parent = parents[0] ?? emptyTree(root);
+  const files = diffFiles(root, [parent, commit], (path) => runGit(root, ['cat-file', 'blob', `${commit}:${path}`]));
+  return { commit, message, files };
+}
+
+export function collectUnits(root, mode, range) {
+  if (mode === 'staged') return [stagedUnit(root)];
+  if (mode === 'worktree') return [worktreeUnit(root)];
+  const commits = runGit(root, ['rev-list', '--reverse', '--end-of-options', range]).split('\n').filter(Boolean);
+  return commits.map((commit) => commitUnit(root, commit));
+}

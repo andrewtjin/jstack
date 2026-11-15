@@ -1,0 +1,11 @@
+{
+  "synthetic": false,
+  "repo": "repo-context",
+  "commit": "46333fa0235ce079668cccc2fe4fa195452a1390",
+  "path": "commit message",
+  "lines": "1 and 17",
+  "correction": "the same subject with the trailer removed",
+  "expected": [
+    "COMMIT_MSG:3:no-ai-attribution"
+  ]
+}

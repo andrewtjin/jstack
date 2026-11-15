@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const usage = [
+  'Usage: node bin/install-hooks.mjs [--remove] <repo> [<repo> ...]',
+  '',
+  'Installs pre-commit and commit-msg hooks that run diff-lint on every commit in each repository.',
+  'Linked worktrees share the hooks of their main repository.',
+  'A hook this tool did not write is never overwritten or removed; it is reported and the exit code is 1.',
+  '--remove deletes the hooks this tool installed.',
+].join('\n');
+
+const hookNames = ['pre-commit', 'commit-msg'];
+const hookRunnerPath = fileURLToPath(new URL('./hook.mjs', import.meta.url)).replaceAll('\\', '/');
+const writtenByThisTool = /^exec node ".*\/bin\/hook\.mjs" /m;
+
+function hookScript(hookName) {
+  return `#!/bin/sh\nexec node "${hookRunnerPath}" ${hookName} "$@"\n`;
+}
+
+function hooksDirectory(repo) {
+  if (!existsSync(repo)) throw new Error(`repository path does not exist: ${repo}`);
+  const result = spawnSync('git', ['-C', repo, 'rev-parse', '--git-path', 'hooks'], { encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(`not a git repository: ${repo}`);
+  const path = result.stdout.trim();
+  return isAbsolute(path) ? path : resolve(repo, path);
+}
+
+function applyTo(repo, remove) {
+  const directory = hooksDirectory(repo);
+  mkdirSync(directory, { recursive: true });
+  let skipped = 0;
+  for (const hookName of hookNames) {
+    const path = join(directory, hookName);
+    const exists = existsSync(path);
+    if (exists && !writtenByThisTool.test(readFileSync(path, 'utf8'))) {
+      skipped += 1;
+      console.log(`${repo}: ${hookName}: skipped, an existing hook was not written by this tool`);
+    } else if (remove) {
+      if (exists) rmSync(path);
+      console.log(`${repo}: ${hookName}: ${exists ? 'removed' : 'was not installed'}`);
+    } else {
+      writeFileSync(path, hookScript(hookName), { mode: 0o755 });
+      console.log(`${repo}: ${hookName}: installed`);
+    }
+  }
+  return skipped;
+}
+
+function main(args) {
+  if (args.includes('--help')) {
+    console.log(usage);
+    return 0;
+  }
+  const remove = args.includes('--remove');
+  const repos = args.filter((arg) => arg !== '--remove');
+  if (repos.length === 0) {
+    console.error(usage);
+    return 2;
+  }
+  const skipped = repos.reduce((count, repo) => count + applyTo(repo, remove), 0);
+  return skipped === 0 ? 0 : 1;
+}
+
+try {
+  process.exit(main(process.argv.slice(2)));
+} catch (error) {
+  console.error(`install-hooks: error: ${error.message}`);
+  process.exit(2);
+}

@@ -1,0 +1,14 @@
+export interface UnseenPool {
+  /** unseen copies per rank; index = rank, length JOKER_RANK + 1. */
+  readonly counts: readonly number[];
+  /** N — total unseen cards. */
+  readonly size: number;
+  /** P — total unseen pips (Σ rank · count). */
+  readonly pips: number;
+  /** EV = P / N. Defined as 0 when the pool is empty (N = 0 never occurs at a
+   * real play-phase decision point: every alive opponent has ≥1 surviving
+   * ship of ≥1 hidden card, R-A2). */
+  readonly ev: number;
+  /** Population variance σ² = E[X²] − EV². 0 when the pool is empty. */
+  readonly variance: number;
+}

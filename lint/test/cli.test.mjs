@@ -1,0 +1,263 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { makeRepo, runCli } from './helpers.mjs';
+
+const violationLine = /^(.+):(\d+): ([a-z-]+): (.+)$/;
+
+function violationsOf(stdout) {
+  return stdout.split('\n').filter((line) => violationLine.test(line)).map((line) => {
+    const [, path, lineNumber, rule] = line.match(violationLine);
+    return `${path}:${lineNumber}:${rule}`;
+  });
+}
+
+test('--help prints usage for every flag and exits 0', () => {
+  const { code, stdout } = runCli(['--help']);
+  assert.equal(code, 0);
+  for (const flag of ['--staged', '--worktree', '--range', '--repo', '--json', '--message-file']) {
+    assert.ok(stdout.includes(flag), `help must document ${flag}`);
+  }
+});
+
+test('usage errors exit 2', () => {
+  assert.equal(runCli(['--bogus']).code, 2, 'unknown flag');
+  assert.equal(runCli(['--staged', '--worktree']).code, 2, 'two modes');
+  assert.equal(runCli(['--range']).code, 2, 'range without a value');
+  assert.equal(runCli(['--range', 'main']).code, 2, 'range without ..');
+  assert.equal(runCli(['--message-file']).code, 2, 'message file without a value');
+});
+
+test('a non-existent --repo is an internal error, exit 2, never a clean summary', (t) => {
+  const { code, stdout, stderr } = runCli(['--staged', '--repo', join(process.cwd(), 'no such repo here')]);
+  assert.equal(code, 2);
+  assert.match(stderr, /diff-lint: error:/);
+  assert.doesNotMatch(stdout, /violation/);
+});
+
+test('a directory that is not a git repository exits 2', (t) => {
+  const repo = makeRepo(t);
+  const plain = join(repo.root, '.git', 'not-a-worktree');
+  mkdirSync(plain);
+  assert.equal(runCli(['--staged', '--repo', plain]).code, 2);
+});
+
+test('--staged checks the index against HEAD and ignores unstaged edits', (t) => {
+  const repo = makeRepo(t);
+  repo.write('src/a.ts', 'const a = 1;\n');
+  repo.commitAll('base');
+  repo.write('src/a.ts', 'const a = 1;\n/** staged doc */\n');
+  repo.git('add', 'src/a.ts');
+  repo.write('src/a.ts', 'const a = 1;\n/** staged doc */\n/** unstaged doc */\n');
+  const { code, stdout } = repo.run('--staged');
+  assert.equal(code, 1);
+  assert.deepEqual(violationsOf(stdout), ['src/a.ts:2:terse-comments']);
+});
+
+test('--worktree checks staged, unstaged and untracked additions', (t) => {
+  const repo = makeRepo(t);
+  repo.write('src/a.ts', 'const a = 1;\n');
+  repo.write('.gitignore', 'ignored.md\n');
+  repo.commitAll('base');
+  repo.write('src/a.ts', 'const a = 1;\n// staged comment\n');
+  repo.git('add', 'src/a.ts');
+  repo.write('src/a.ts', 'const a = 1;\n// staged comment\n// unstaged comment\n');
+  repo.write('untracked dir/notes.md', '# notes\n');
+  repo.write('ignored.md', '# ignored\n');
+  const { code, stdout } = repo.run('--worktree');
+  assert.equal(code, 1);
+  assert.deepEqual(violationsOf(stdout).sort(), ['src/a.ts:2:terse-comments', 'src/a.ts:3:terse-comments', 'untracked dir/notes.md:1:no-new-markdown']);
+});
+
+test('the default mode is --worktree', (t) => {
+  const repo = makeRepo(t);
+  repo.write('a.ts', 'x();\n');
+  repo.commitAll('base');
+  repo.write('a.ts', 'x();\n/** c */\n');
+  assert.deepEqual(violationsOf(repo.run().stdout), ['a.ts:2:terse-comments']);
+});
+
+test('a clean diff exits 0 and still prints the summary and both honesty lines', (t) => {
+  const repo = makeRepo(t);
+  repo.write('a.ts', 'x();\n');
+  repo.commitAll('base');
+  repo.write('a.ts', 'x();\ny();\n');
+  const { code, stdout } = repo.run('--worktree');
+  assert.equal(code, 0);
+  assert.match(stdout, /^diff-lint: 0 violations, 1 changed file$/m);
+  assert.match(stdout, /^not checked for comments: none$/m);
+  assert.match(stdout, /^allowed directives added: 0$/m);
+  assert.match(stdout, /^comments added: 0$/m);
+});
+
+test('the first commit of a repository with no HEAD can be checked', (t) => {
+  const repo = makeRepo(t);
+  repo.write('a.js', '/** c */\n');
+  repo.git('add', '-A');
+  assert.deepEqual(violationsOf(repo.run('--staged').stdout), ['a.js:1:terse-comments']);
+});
+
+test('an unchanged old comment next to an added code line does not fail end to end', (t) => {
+  const repo = makeRepo(t);
+  repo.write('a.ts', '// old comment\nconst old = 1;\n/*\n old block\n*/\n');
+  repo.commitAll('base');
+  repo.write('a.ts', '// old comment\nconst old = 1;\nconst added = 2;\n/*\n old block\n added inside block\n*/\n');
+  assert.deepEqual(violationsOf(repo.run('--worktree').stdout), ['a.ts:6:terse-comments']);
+});
+
+test('a .rs file is reported as not checked for comments', (t) => {
+  const repo = makeRepo(t);
+  repo.commitAll('base');
+  repo.write('src/main.rs', 'fn main() {} // c\n');
+  const { code, stdout } = repo.run('--worktree');
+  assert.equal(code, 0);
+  assert.match(stdout, /^not checked for comments: \.rs \(1\)$/m);
+});
+
+test('allowed directives are counted on their own line', (t) => {
+  const repo = makeRepo(t);
+  repo.commitAll('base');
+  repo.write('a.ts', '// @ts-expect-error\nx();\n');
+  repo.write('b.py', 'import os  # noqa: F401\n');
+  const { code, stdout } = repo.run('--worktree');
+  assert.equal(code, 0);
+  assert.match(stdout, /^allowed directives added: 2$/m);
+});
+
+test('--range checks every commit, including each commit message', (t) => {
+  const repo = makeRepo(t);
+  const base = repo.commitAll('base');
+  repo.write('a.ts', 'x(); /** c */\n');
+  const first = repo.commitAll('add a');
+  repo.write('a.ts', 'x();\n');
+  const second = repo.commitAll('fix Claude session attach\n\nClaude-Session: https://claude.ai/code/session_1');
+  const { code, stdout } = repo.run('--range', `${base}..HEAD`);
+  assert.equal(code, 1);
+  assert.deepEqual(violationsOf(stdout), [
+    `${first.slice(0, 7)}:a.ts:1:terse-comments`,
+    `${second.slice(0, 7)}:COMMIT_MSG:3:no-ai-attribution`,
+  ], 'a comment removed later still fails in the commit that added it');
+  assert.match(stdout, /2 commits/);
+});
+
+test('--range with a bad revision exits 2', (t) => {
+  const repo = makeRepo(t);
+  repo.commitAll('base');
+  assert.equal(repo.run('--range', 'nope..HEAD').code, 2);
+});
+
+test('--message-file checks a commit message, skipping git comment lines', (t) => {
+  const repo = makeRepo(t);
+  const messagePath = join(repo.root, 'MSG with space.txt');
+  writeFileSync(messagePath, 'fix Claude session attach\n\n# Co-Authored-By: Claude <noreply@anthropic.com>\n');
+  assert.equal(runCli(['--message-file', messagePath]).code, 0, 'git strips # lines, so they are not checked');
+  writeFileSync(messagePath, 'subject\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n');
+  const { code, stdout } = runCli(['--message-file', messagePath]);
+  assert.equal(code, 1);
+  assert.deepEqual(violationsOf(stdout), [`${messagePath}:3:no-ai-attribution`]);
+});
+
+test('--message-file on a missing file exits 2', () => {
+  assert.equal(runCli(['--message-file', 'no-such-message-file.txt']).code, 2);
+});
+
+test('attribution in any added text file is caught', (t) => {
+  const repo = makeRepo(t);
+  repo.commitAll('base');
+  repo.write('notes.txt', 'ok\nGenerated with Claude Code\n');
+  repo.write('main.rs', 'let s = "Co-Authored-By: Claude <noreply@anthropic.com>";\n');
+  assert.deepEqual(violationsOf(repo.run('--worktree').stdout).sort(), ['main.rs:1:no-ai-attribution', 'notes.txt:2:no-ai-attribution']);
+});
+
+test('--json prints one object with the same findings', (t) => {
+  const repo = makeRepo(t);
+  repo.commitAll('base');
+  repo.write('a.ts', '// @ts-check\nx(); /** c */\ny(); // terse\n');
+  repo.write('b.rs', 'x\n');
+  const { code, stdout } = repo.run('--worktree', '--json');
+  assert.equal(code, 1);
+  const report = JSON.parse(stdout);
+  assert.deepEqual(report.violations.map((v) => [v.path, v.line, v.rule]), [['a.ts', 2, 'terse-comments']]);
+  assert.equal(typeof report.violations[0].message, 'string');
+  assert.equal(report.changedFiles, 2);
+  assert.deepEqual(report.notChecked, { '.rs': 1 });
+  assert.equal(report.directivesAdded, 1);
+  assert.equal(report.commentsAdded, 1);
+  assert.deepEqual(report.warnings, []);
+});
+
+test('.diff-lint.json extends the markdown allowlist and changing it warns', (t) => {
+  const repo = makeRepo(t);
+  repo.write('.diff-lint.json', JSON.stringify({ markdownAllow: ['docs/**'] }));
+  repo.commitAll('base');
+  repo.write('docs/deep/guide.md', '# guide\n');
+  repo.write('notes.md', '# notes\n');
+  const quiet = repo.run('--worktree');
+  assert.deepEqual(violationsOf(quiet.stdout), ['notes.md:1:no-new-markdown']);
+  assert.doesNotMatch(quiet.stdout, /^WARN/m);
+  repo.write('.diff-lint.json', JSON.stringify({ markdownAllow: ['docs/**', '*.md'] }));
+  const warned = repo.run('--worktree');
+  assert.equal(warned.code, 0, 'a WARN alone does not fail');
+  assert.match(warned.stdout, /^WARN: \.diff-lint\.json/m);
+});
+
+test('.diff-lint.json docCommentsAllow admits doc comments in matching files only', (t) => {
+  const repo = makeRepo(t);
+  repo.write('.diff-lint.json', JSON.stringify({ docCommentsAllow: ['src/public/**'] }));
+  repo.commitAll('base');
+  repo.write('src/public/api.ts', '/** Returns the total. */\nexport const total = 1;\n');
+  repo.write('src/internal.ts', '/** Returns the total. */\nexport const total = 1;\n');
+  const { code, stdout } = repo.run('--worktree');
+  assert.equal(code, 1);
+  assert.deepEqual(violationsOf(stdout), ['src/internal.ts:1:terse-comments']);
+  assert.match(stdout, /^comments added: 1$/m);
+});
+
+test('.diff-lint.json attributionAllow admits attribution text in matching files only, never in a commit message', (t) => {
+  const repo = makeRepo(t);
+  repo.write('.diff-lint.json', JSON.stringify({ attributionAllow: ['test/**'] }));
+  const base = repo.commitAll('base');
+  repo.write('test/rule.test.mjs', "const trailer = 'Claude-Session: https://claude.ai/x';\n");
+  repo.write('src/main.mjs', "const trailer = 'Claude-Session: https://claude.ai/x';\n");
+  assert.deepEqual(violationsOf(repo.run('--worktree').stdout), ['src/main.mjs:1:no-ai-attribution']);
+  repo.write('src/main.mjs', 'const trailer = null;\n');
+  const commit = repo.commitAll('add the rule test\n\nClaude-Session: https://claude.ai/x');
+  assert.deepEqual(violationsOf(repo.run('--range', `${base}..HEAD`).stdout), [`${commit.slice(0, 7)}:COMMIT_MSG:3:no-ai-attribution`]);
+});
+
+test('a malformed .diff-lint.json exits 2', (t) => {
+  const repo = makeRepo(t);
+  repo.write('.diff-lint.json', '{ not json');
+  repo.commitAll('base');
+  assert.equal(repo.run('--worktree').code, 2);
+  repo.write('.diff-lint.json', JSON.stringify({ markdownAllow: 'docs/**' }));
+  assert.equal(repo.run('--worktree').code, 2, 'markdownAllow must be an array of strings');
+  repo.write('.diff-lint.json', JSON.stringify({ docCommentsAllow: [1] }));
+  assert.equal(repo.run('--worktree').code, 2, 'docCommentsAllow must be an array of strings');
+  repo.write('.diff-lint.json', JSON.stringify({ attributionAllow: 'test/**' }));
+  assert.equal(repo.run('--worktree').code, 2, 'attributionAllow must be an array of strings');
+});
+
+test('--repo may point at a subdirectory and paths stay repo-relative', (t) => {
+  const repo = makeRepo(t);
+  repo.commitAll('base');
+  repo.write('sub dir/a.py', '"""c"""\n');
+  const { stdout } = runCli(['--worktree', '--repo', join(repo.root, 'sub dir')]);
+  assert.deepEqual(violationsOf(stdout), ['sub dir/a.py:1:terse-comments']);
+});
+
+test('the current directory is the default repo', (t) => {
+  const repo = makeRepo(t);
+  repo.commitAll('base');
+  repo.write('a.ts', '/** c */\n');
+  assert.deepEqual(violationsOf(runCli(['--worktree'], { cwd: repo.root }).stdout), ['a.ts:1:terse-comments']);
+});
+
+test('only added lines of a modified markdown file are checked, and it is not new', (t) => {
+  const repo = makeRepo(t);
+  repo.write('notes.md', '# notes\n');
+  repo.commitAll('base');
+  repo.write('notes.md', '# notes\nmore\n');
+  assert.equal(repo.run('--worktree').code, 0);
+});
