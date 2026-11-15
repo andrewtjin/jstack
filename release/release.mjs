@@ -19,7 +19,7 @@ const usage = [
   '--to      live directory (default: ~/.jstack)',
 ].join('\n');
 
-const packages = ['lint', 'driver/terminal'];
+const packages = ['lint', 'driver/terminal', 'driver/app'];
 
 const pluginRepository = 'plugins-fork';
 

@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const releasePath = fileURLToPath(new URL('./release.mjs', import.meta.url));
-const packages = ['lint', 'driver/terminal'];
+const packages = ['lint', 'driver/terminal', 'driver/app'];
 const pluginRepository = 'plugins-fork';
 const pluginCheck = 'scripts/check-release.mjs';
 
