@@ -26,6 +26,15 @@ function baseCommit(root) {
   return head.status === 0 ? head.stdout.trim() : emptyTree(root);
 }
 
+function snapshotBlob(root, spec) {
+  const object = spawnSync('git', ['rev-parse', '--verify', '--quiet', spec], { cwd: root, encoding: 'utf8' });
+  return object.status === 0 ? runGit(root, ['cat-file', 'blob', object.stdout.trim()]) : null;
+}
+
+function worktreeFile(root, path) {
+  return existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : null;
+}
+
 function diffFiles(root, revisions, readContent) {
   const nameStatus = runGit(root, ['diff', ...diffOptions, '--name-status', '-z', ...revisions]);
   const patch = runGit(root, ['diff', ...diffOptions, '--unified=0', ...revisions]);
@@ -43,21 +52,22 @@ function untrackedFiles(root) {
 
 function stagedUnit(root) {
   const files = diffFiles(root, ['--cached', baseCommit(root)], (path) => runGit(root, ['cat-file', 'blob', `:0:${path}`]));
-  return { commit: null, message: null, files };
+  return { commit: null, message: null, files, readSnapshot: (path) => snapshotBlob(root, `:0:${path}`) };
 }
 
 function worktreeUnit(root) {
   const tracked = diffFiles(root, [baseCommit(root)], (path) => readFileSync(join(root, path), 'utf8'));
-  return { commit: null, message: null, files: [...tracked, ...untrackedFiles(root)] };
+  return { commit: null, message: null, files: [...tracked, ...untrackedFiles(root)], readSnapshot: (path) => worktreeFile(root, path) };
 }
 
 function commitUnit(root, commit) {
   const [, ...parents] = runGit(root, ['rev-list', '--parents', '-n', '1', commit]).trim().split(' ');
   const message = runGit(root, ['log', '-1', '--format=%B', commit]);
-  if (parents.length > 1) return { commit, message, files: [] };
+  const readSnapshot = (path) => snapshotBlob(root, `${commit}:${path}`);
+  if (parents.length > 1) return { commit, message, files: [], readSnapshot };
   const parent = parents[0] ?? emptyTree(root);
   const files = diffFiles(root, [parent, commit], (path) => runGit(root, ['cat-file', 'blob', `${commit}:${path}`]));
-  return { commit, message, files };
+  return { commit, message, files, readSnapshot };
 }
 
 export function collectUnits(root, mode, range) {

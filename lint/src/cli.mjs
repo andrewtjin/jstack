@@ -25,6 +25,10 @@ Options:
   --repo <path>  repository to check (default: current directory)
   --json         print one JSON object instead of text
 
+Config:
+  .diff-lint.json at the repo root, read from what is checked: the index for --staged, each commit for --range,
+  the working tree for --worktree. Where it is absent there are no allow entries.
+
 Rules:
   terse-comments      an added comment must be one terse line (JS/TS: .js .jsx .ts .tsx .mjs .cjs .mts .cts;
                       Python: .py, needs python on PATH). An added comment passes only if it is:

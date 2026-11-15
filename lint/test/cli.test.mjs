@@ -268,6 +268,52 @@ test('a byte-order mark at the start of an added file or of a commit message is 
   assert.deepEqual(violationsOf(runCli(['--message-file', messagePath]).stdout), [`${messagePath}:1:no-stray-bytes`]);
 });
 
+const allowEverything = JSON.stringify({ markdownAllow: ['**'], attributionAllow: ['**'] });
+
+test('--staged reads .diff-lint.json from the index, not from an unstaged edit', (t) => {
+  const repo = makeRepo(t);
+  repo.write('.diff-lint.json', '{}');
+  repo.commitAll('base');
+  repo.write('.diff-lint.json', allowEverything);
+  repo.write('NOTES.md', '# notes\n');
+  repo.write('credit.txt', 'Co-Authored-By: Claude <noreply@anthropic.com>\n');
+  repo.git('add', 'NOTES.md', 'credit.txt');
+  const unstaged = repo.run('--staged');
+  assert.deepEqual(violationsOf(unstaged.stdout).sort(), ['NOTES.md:1:no-new-markdown', 'credit.txt:1:no-ai-attribution']);
+  assert.doesNotMatch(unstaged.stdout, /^WARN/m);
+});
+
+test('--staged ignores a .diff-lint.json that was never committed or staged', (t) => {
+  const repo = makeRepo(t);
+  repo.commitAll('base');
+  repo.write('.diff-lint.json', allowEverything);
+  repo.write('NOTES.md', '# notes\n');
+  repo.git('add', 'NOTES.md');
+  assert.deepEqual(violationsOf(repo.run('--staged').stdout), ['NOTES.md:1:no-new-markdown']);
+});
+
+test('--staged looks the config up by its exact name, so a case variant is not the config', (t) => {
+  const repo = makeRepo(t);
+  repo.commitAll('base');
+  repo.write('.Diff-Lint.json', allowEverything);
+  repo.write('NOTES.md', '# notes\n');
+  repo.git('add', '-A');
+  assert.deepEqual(violationsOf(repo.run('--staged').stdout), ['NOTES.md:1:no-new-markdown']);
+});
+
+test('--range reads .diff-lint.json from each commit it checks, not from the working tree', (t) => {
+  const repo = makeRepo(t);
+  const base = repo.commitAll('base');
+  repo.write('.diff-lint.json', JSON.stringify({ markdownAllow: ['docs/**'] }));
+  repo.write('docs/a.md', '# a\n');
+  repo.commitAll('allow docs');
+  repo.git('rm', '-q', '.diff-lint.json');
+  repo.write('docs/b.md', '# b\n');
+  const withoutConfig = repo.commitAll('drop the config');
+  repo.write('.diff-lint.json', allowEverything);
+  assert.deepEqual(violationsOf(repo.run('--range', `${base}..HEAD`).stdout), [`${withoutConfig.slice(0, 7)}:docs/b.md:1:no-new-markdown`]);
+});
+
 test('a malformed .diff-lint.json exits 2', (t) => {
   const repo = makeRepo(t);
   repo.write('.diff-lint.json', '{ not json');

@@ -1,5 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { allLines } from './diff.mjs';
 import { collectUnits, repositoryRoot } from './git.mjs';
 import { checkComments } from './rules/terse-comments.mjs';
@@ -24,11 +23,10 @@ function globList(config, key) {
   return globs;
 }
 
-function readConfig(root) {
-  const path = join(root, configName);
+function parseConfig(text) {
   let config = {};
   try {
-    if (existsSync(path)) config = JSON.parse(readFileSync(path, 'utf8'));
+    if (text !== null) config = JSON.parse(text);
   } catch (error) {
     throw new Error(`${configName} is not valid JSON: ${error.message}`);
   }
@@ -85,10 +83,9 @@ function addUnit(report, unit, config) {
 
 export function lintRepository({ repo, mode, range }) {
   const root = repositoryRoot(repo);
-  const config = readConfig(root);
   const report = { ...emptyReport(), changedFiles: 0, commits: mode === 'range' ? 0 : null };
   for (const unit of collectUnits(root, mode, range)) {
-    addUnit(report, unit, config);
+    addUnit(report, unit, parseConfig(unit.readSnapshot(configName)));
     if (mode === 'range') report.commits += 1;
   }
   return report;
