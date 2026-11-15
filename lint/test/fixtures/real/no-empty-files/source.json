@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "repo": "finances-agent and rostrum",
+  "commit": "never committed; names taken from the lesson records",
+  "path": "Initialize, store), 120s",
+  "failsBecause": "zero-byte files a mistyped shell command left in the tree, staged by git add -A",
+  "correction": "the junk files are deleted; an intended empty placeholder such as __init__.py still passes",
+  "expected": [
+    "120s:1:no-empty-files",
+    "Initialize:1:no-empty-files",
+    "store):1:no-empty-files"
+  ]
+}

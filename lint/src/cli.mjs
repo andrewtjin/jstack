@@ -17,7 +17,7 @@ Modes:
   --worktree             staged, unstaged and untracked (not ignored) files against HEAD (default)
   --range <base>..<head> every commit in the range, each diffed against its first parent,
                          plus each commit message; merge commits are checked by message only
-  --message-file <path>  only the attribution rule, on a commit message file (for a commit-msg hook);
+  --message-file <path>  only the commit message rules, on a commit message file (for a commit-msg hook);
                          lines starting with # and everything below a scissors line are skipped
 
 Options:
@@ -44,6 +44,12 @@ Rules:
                       root README.md, CHANGELOG.md, LICENSE.md, and CLAUDE.md, AGENTS.md, SKILL.md anywhere.
                       Extend it in <repo root>/.diff-lint.json: { "markdownAllow": ["docs/**"] }
                       (globs: * within a path segment, ** across segments).
+  no-empty-files      the diff creates a zero-byte file, which is what a mistyped shell command leaves behind.
+                      __init__.py, .gitkeep, .keep, py.typed and .nojekyll are allowed; add others with
+                      { "emptyFilesAllow": ["test/fixtures/**"] }.
+  no-stray-bytes      an added first line of a file starts with a byte-order mark (PowerShell sources are
+                      exempt; add others with { "byteOrderMarkAllow": ["data/**"] }), or a commit message
+                      starts with one or holds a control character other than tab, newline or carriage return.
 
 Output:
   one line per violation: path:line: rule-id: message   (range mode prefixes the commit: sha:path)

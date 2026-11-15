@@ -4,10 +4,12 @@ import { collectUnits, repositoryRoot } from './git.mjs';
 import { checkComments } from './rules/terse-comments.mjs';
 import { checkAttribution } from './rules/no-ai-attribution.mjs';
 import { checkMarkdown, globToRegExp } from './rules/no-new-markdown.mjs';
+import { checkEmptyFiles } from './rules/no-empty-files.mjs';
+import { checkFileBytes, checkMessageBytes } from './rules/no-stray-bytes.mjs';
 
 const configName = '.diff-lint.json';
 
-const allowKeys = ['markdownAllow', 'docCommentsAllow', 'attributionAllow'];
+const allowKeys = ['markdownAllow', 'docCommentsAllow', 'attributionAllow', 'emptyFilesAllow', 'byteOrderMarkAllow'];
 
 const configChangedWarning = `${configName} is changed by this diff; its ${allowKeys.join(', ')} entries take effect immediately, so review them.`;
 
@@ -41,6 +43,11 @@ function messageLines(message) {
   return lines;
 }
 
+function checkMessage(path, message) {
+  const lines = messageLines(message);
+  return [...checkAttribution(path, lines), ...checkMessageBytes(path, lines)];
+}
+
 function emptyReport() {
   return { violations: [], warnings: [], changedFiles: null, commits: null, notChecked: new Map(), directivesAdded: 0, commentsAdded: 0 };
 }
@@ -54,7 +61,9 @@ function addUnit(report, unit, config) {
     ...comments.violations,
     ...liveFiles.filter((file) => !mayQuoteAttribution.some((glob) => glob.test(file.path))).flatMap((file) => checkAttribution(file.path, file.added)),
     ...checkMarkdown(unit.files, config.markdownAllow),
-    ...(unit.message === null ? [] : checkAttribution('COMMIT_MSG', messageLines(unit.message))),
+    ...checkEmptyFiles(unit.files, config.emptyFilesAllow),
+    ...checkFileBytes(liveFiles, config.byteOrderMarkAllow),
+    ...(unit.message === null ? [] : checkMessage('COMMIT_MSG', unit.message)),
   ];
   report.violations.push(...violations.map((violation) => ({ ...violation, commit })));
   if (unit.files.some((file) => file.path === configName || file.oldPath === configName)) {
@@ -79,6 +88,6 @@ export function lintRepository({ repo, mode, range }) {
 
 export function lintMessageFile(path) {
   const report = emptyReport();
-  report.violations = checkAttribution(path, messageLines(readFileSync(path, 'utf8')));
+  report.violations = checkMessage(path, readFileSync(path, 'utf8'));
   return report;
 }

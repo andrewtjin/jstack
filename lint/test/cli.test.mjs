@@ -226,6 +226,30 @@ test('.diff-lint.json attributionAllow admits attribution text in matching files
   assert.deepEqual(violationsOf(repo.run('--range', `${base}..HEAD`).stdout), [`${commit.slice(0, 7)}:COMMIT_MSG:3:no-ai-attribution`]);
 });
 
+test('an empty file the diff adds is caught in the worktree, staged and range modes', (t) => {
+  const repo = makeRepo(t);
+  const base = repo.commitAll('base');
+  repo.write('Initialize', '');
+  repo.write('pkg/__init__.py', '');
+  assert.deepEqual(violationsOf(repo.run('--worktree').stdout), ['Initialize:1:no-empty-files']);
+  repo.git('add', '-A');
+  assert.deepEqual(violationsOf(repo.run('--staged').stdout), ['Initialize:1:no-empty-files']);
+  const commit = repo.commitAll('add junk');
+  assert.deepEqual(violationsOf(repo.run('--range', `${base}..HEAD`).stdout), [`${commit.slice(0, 7)}:Initialize:1:no-empty-files`]);
+});
+
+test('a byte-order mark at the start of an added file or of a commit message is caught', (t) => {
+  const repo = makeRepo(t);
+  repo.commitAll('base');
+  repo.write('src/a.ts', '﻿export const a = 1;\n');
+  repo.write('tools/run.ps1', '﻿Write-Output 1\n');
+  repo.git('add', '-A');
+  assert.deepEqual(violationsOf(repo.run('--staged').stdout), ['src/a.ts:1:no-stray-bytes']);
+  const messagePath = join(repo.root, 'MSG.txt');
+  writeFileSync(messagePath, '﻿feat: add a\n');
+  assert.deepEqual(violationsOf(runCli(['--message-file', messagePath]).stdout), [`${messagePath}:1:no-stray-bytes`]);
+});
+
 test('a malformed .diff-lint.json exits 2', (t) => {
   const repo = makeRepo(t);
   repo.write('.diff-lint.json', '{ not json');

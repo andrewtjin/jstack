@@ -1,0 +1,11 @@
+{
+  "synthetic": true,
+  "repo": "finances-agent",
+  "commit": "7e30156, amended before push; rebuilt from the lesson record with a stand-in subject",
+  "path": "commit message",
+  "failsBecause": "PowerShell 5.1 piped the message to git commit -F - and prepended a byte-order mark",
+  "correction": "the same subject without the mark",
+  "expected": [
+    "COMMIT_MSG:1:no-stray-bytes"
+  ]
+}

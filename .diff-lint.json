@@ -1,4 +1,6 @@
 {
   "markdownAllow": ["tasks/**", "deprecated/**"],
-  "attributionAllow": ["lint/test/**", "deprecated/**", "reports/lesson-mining.html"]
+  "attributionAllow": ["lint/test/**", "deprecated/**", "reports/lesson-mining.html"],
+  "emptyFilesAllow": ["lint/test/fixtures/**"],
+  "byteOrderMarkAllow": ["lint/test/fixtures/**"]
 }

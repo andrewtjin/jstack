@@ -36,7 +36,9 @@ function lintVariant(t, variantDirectory) {
 for (const rule of readdirSync(fixturesRoot)) {
   const source = JSON.parse(readFileSync(join(fixturesRoot, rule, 'source.json'), 'utf8'));
 
-  test(`${rule}: real past violation from ${source.repo} ${source.commit.slice(0, 7)} fails`, (t) => {
+  const origin = source.synthetic ? `violation rebuilt from the ${source.repo} lesson records` : `real past violation from ${source.repo} ${source.commit.slice(0, 7)}`;
+
+  test(`${rule}: ${origin} fails`, (t) => {
     const { code, findings, stdout } = lintVariant(t, join(fixturesRoot, rule, 'violation'));
     assert.equal(code, 1, stdout);
     assert.deepEqual(findings, source.expected);
