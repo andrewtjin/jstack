@@ -51,6 +51,38 @@ test('parseDiff records added line numbers in the new file and their text', () =
   assert.deepEqual([...deleted.added], []);
 });
 
+test('parseDiff reads a typechange, which git prints as a deletion then an addition, as one file', () => {
+  const typechange = [
+    'diff --git a/base.txt b/base.txt',
+    'deleted file mode 100644',
+    'index ce01362..0000000',
+    '--- a/base.txt',
+    '+++ /dev/null',
+    '@@ -1 +0,0 @@',
+    '-hello',
+    'diff --git a/base.txt b/base.txt',
+    'new file mode 120000',
+    'index 0000000..4cbb553',
+    '--- /dev/null',
+    '+++ b/base.txt',
+    '@@ -0,0 +1 @@',
+    '+target.txt',
+    '\\ No newline at end of file',
+    'diff --git a/after.ts b/after.ts',
+    'index 1..2 100644',
+    '--- a/after.ts',
+    '+++ b/after.ts',
+    '@@ -1,0 +2 @@',
+    '+const b = 2;',
+    '',
+  ].join('\n');
+  const files = parseDiff(['T', 'base.txt', 'M', 'after.ts', ''].join('\0'), typechange);
+  assert.deepEqual(files.map((file) => [file.status, file.path, [...file.added]]), [
+    ['T', 'base.txt', [[1, 'target.txt']]],
+    ['M', 'after.ts', [[2, 'const b = 2;']]],
+  ]);
+});
+
 test('parseDiff refuses mismatched input instead of guessing', () => {
   assert.throws(() => parseDiff(nameStatus, ''), /mismatch/);
 });

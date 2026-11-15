@@ -100,6 +100,16 @@ test('hooks: a message with a scissors line passes the hook, and --range then ca
   assert.match(checked.stdout, /:COMMIT_MSG:4: no-ai-attribution/);
 });
 
+test('hooks: a commit that turns a file into a symlink goes through', (t) => {
+  const repo = repoWithHooks(t);
+  writeFileSync(join(repo.root, '.git', 'link-target'), 'target.txt');
+  const blob = repo.git('hash-object', '-w', '.git/link-target').trim();
+  repo.git('update-index', '--cacheinfo', `120000,${blob},a.ts`);
+  const commit = spawnSync('git', ['commit', '-m', 'make a a symlink'], { cwd: repo.root, env: isolatedGitEnv, encoding: 'utf8' });
+  assert.equal(commit.status, 0, commit.stdout + commit.stderr);
+  assert.equal(commitCount(repo), '2', 'the commit should exist');
+});
+
 test('hooks: a commit made in a linked worktree is covered by the main install', (t) => {
   const repo = repoWithHooks(t);
   const worktree = `${repo.root} linked`;

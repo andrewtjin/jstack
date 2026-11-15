@@ -52,8 +52,13 @@ export function allLines(content) {
 export function parseDiff(nameStatusZ, patch) {
   const entries = parseNameStatus(nameStatusZ);
   const sections = splitPatch(patch);
-  if (entries.length !== sections.length) {
+  const sectionCounts = entries.map((entry) => (entry.status === 'T' ? 2 : 1));
+  if (sectionCounts.reduce((total, count) => total + count, 0) !== sections.length) {
     throw new Error(`diff mismatch: ${entries.length} changed paths but ${sections.length} patch sections`);
   }
-  return entries.map((entry, index) => ({ ...entry, added: addedLines(sections[index]) }));
+  let next = 0;
+  return entries.map((entry, index) => {
+    next += sectionCounts[index];
+    return { ...entry, added: addedLines(sections[next - 1]) };
+  });
 }

@@ -268,7 +268,29 @@ test('a byte-order mark at the start of an added file or of a commit message is 
   assert.deepEqual(violationsOf(runCli(['--message-file', messagePath]).stdout), [`${messagePath}:1:no-stray-bytes`]);
 });
 
-const allowEverything = JSON.stringify({ markdownAllow: ['**'], attributionAllow: ['**'] });
+test('a path that changes type to a symlink, to a gitlink and back is checked as one file', (t) => {
+  const repo = makeRepo(t);
+  repo.write('base.txt', 'hello\n');
+  const base = repo.commitAll('base');
+  const stageAs = (mode, object) => repo.git('update-index', '--cacheinfo', `${mode},${object},base.txt`);
+  const commit = (message) => {
+    const staged = repo.run('--staged');
+    assert.equal(staged.code, 0, staged.stdout + staged.stderr);
+    repo.git('commit', '-q', '-m', message);
+  };
+  repo.write('.git/link-target', 'target.txt');
+  stageAs('120000', repo.git('hash-object', '-w', '.git/link-target').trim());
+  commit('make base a symlink');
+  stageAs('160000', base);
+  commit('make base a gitlink');
+  stageAs('100644', repo.git('rev-parse', `${base}:base.txt`).trim());
+  commit('make base a file again');
+  const range = repo.run('--range', `${base}..HEAD`);
+  assert.equal(range.code, 0, range.stdout + range.stderr);
+  assert.match(range.stdout, /^diff-lint: 0 violations, 3 changed files, 3 commits$/m);
+});
+
+const allowEverything =JSON.stringify({ markdownAllow: ['**'], attributionAllow: ['**'] });
 
 test('--staged reads .diff-lint.json from the index, not from an unstaged edit', (t) => {
   const repo = makeRepo(t);
