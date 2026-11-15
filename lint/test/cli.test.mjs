@@ -290,7 +290,31 @@ test('a path that changes type to a symlink, to a gitlink and back is checked as
   assert.match(range.stdout, /^diff-lint: 0 violations, 3 changed files, 3 commits$/m);
 });
 
-const allowEverything =JSON.stringify({ markdownAllow: ['**'], attributionAllow: ['**'] });
+test('files git diffs as binary because of -diff are counted as not read as text', (t) => {
+  const repo = makeRepo(t);
+  repo.commitAll('base');
+  repo.write('.gitattributes', '* -diff\n');
+  repo.write('a.js', 'x(); /** c */\nconst s = "Co-Authored-By: Claude <noreply@anthropic.com>";\n');
+  repo.git('add', '-A');
+  const { code, stdout } = repo.run('--staged');
+  assert.equal(code, 0);
+  assert.match(stdout, /^not checked for comments: binary \(not read as text\) \(2\)$/m);
+  assert.deepEqual(JSON.parse(repo.run('--staged', '--json').stdout).notChecked, { 'binary (not read as text)': 2 });
+});
+
+test('a file with a NUL byte is counted as not read as text in every mode', (t) => {
+  const repo = makeRepo(t);
+  const base = repo.commitAll('base');
+  repo.write('blob.js', 'x();\0/** c */\nconst s = "Co-Authored-By: Claude <noreply@anthropic.com>";\n');
+  const notRead = /^not checked for comments: binary \(not read as text\) \(1\)$/m;
+  assert.match(repo.run('--worktree').stdout, notRead, 'an untracked binary file');
+  repo.git('add', '-A');
+  assert.match(repo.run('--staged').stdout, notRead);
+  repo.commitAll('add blob');
+  assert.match(repo.run('--range', `${base}..HEAD`).stdout, notRead);
+});
+
+const allowEverything = JSON.stringify({ markdownAllow: ['**'], attributionAllow: ['**'] });
 
 test('--staged reads .diff-lint.json from the index, not from an unstaged edit', (t) => {
   const repo = makeRepo(t);

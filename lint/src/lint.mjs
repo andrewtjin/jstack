@@ -13,7 +13,9 @@ const allowKeys = ['markdownAllow', 'docCommentsAllow', 'attributionAllow', 'emp
 
 const configChangedWarning = `${configName} is changed by this diff; its ${allowKeys.join(', ')} entries take effect immediately, so review them.`;
 
-const scissorsLine = /^# -+ >8 -+$/;
+const binaryLabel = 'binary (not read as text)';
+
+const scissorsLine =/^# -+ >8 -+$/;
 
 function globList(config, key) {
   const globs = config[key] ?? [];
@@ -62,20 +64,22 @@ function checkFileAttribution(files, attributionAllow) {
 function addUnit(report, unit, config) {
   const commit = unit.commit ?? undefined;
   const liveFiles = unit.files.filter((file) => file.status !== 'D');
-  const comments = checkComments(liveFiles, { docCommentsAllow: config.docCommentsAllow });
+  const textFiles = liveFiles.filter((file) => !file.binary);
+  const comments = checkComments(textFiles, { docCommentsAllow: config.docCommentsAllow });
   const violations = [
     ...comments.violations,
-    ...checkFileAttribution(liveFiles, config.attributionAllow),
+    ...checkFileAttribution(textFiles, config.attributionAllow),
     ...checkMarkdown(unit.files, config.markdownAllow),
     ...checkEmptyFiles(unit.files, config.emptyFilesAllow),
-    ...checkFileBytes(liveFiles, config.byteOrderMarkAllow),
+    ...checkFileBytes(textFiles, config.byteOrderMarkAllow),
     ...(unit.message === null ? [] : checkMessage('COMMIT_MSG', unit.message, { cutAtScissors: false })),
   ];
   report.violations.push(...violations.map((violation) => ({ ...violation, commit })));
   if (unit.files.some((file) => file.path === configName || file.oldPath === configName)) {
     report.warnings.push(commit ? `${commit.slice(0, 7)}: ${configChangedWarning}` : configChangedWarning);
   }
-  for (const [label, count] of comments.notChecked) report.notChecked.set(label, (report.notChecked.get(label) ?? 0) + count);
+  const notChecked = [...comments.notChecked, [binaryLabel, liveFiles.length - textFiles.length]].filter(([, count]) => count > 0);
+  for (const [label, count] of notChecked) report.notChecked.set(label, (report.notChecked.get(label) ?? 0) + count);
   report.directivesAdded += comments.directives;
   report.commentsAdded += comments.commentsAdded;
   report.changedFiles += unit.files.length;

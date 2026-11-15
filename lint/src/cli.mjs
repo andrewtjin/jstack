@@ -60,7 +60,8 @@ Rules:
 
 Output:
   one line per violation: path:line: rule-id: message   (range mode prefixes the commit: sha:path)
-  WARN lines, a summary line, then the extensions not checked for comments, the
+  WARN lines, a summary line, then the extensions not checked for comments (files git diffs as binary
+  are counted as "binary (not read as text)" and checked by no rule but no-new-markdown), the
   number of allowed directives the diff added, and the number of allowed comments it added.
 
 Exit codes: 0 clean, 1 violations, 2 usage or internal error.`;

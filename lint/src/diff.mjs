@@ -1,5 +1,7 @@
 const hunkHeader = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 
+const binaryMarker = /^Binary files .* differ$/;
+
 function parseNameStatus(nameStatusZ) {
   const fields = nameStatusZ.split('\0');
   const entries = [];
@@ -59,6 +61,7 @@ export function parseDiff(nameStatusZ, patch) {
   let next = 0;
   return entries.map((entry, index) => {
     next += sectionCounts[index];
-    return { ...entry, added: addedLines(sections[next - 1]) };
+    const section = sections[next - 1];
+    return { ...entry, added: addedLines(section), binary: section.some((line) => binaryMarker.test(line)) };
   });
 }

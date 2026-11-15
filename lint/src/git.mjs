@@ -46,8 +46,10 @@ function untrackedFiles(root) {
     .split('\0')
     .filter((path) => path !== '' && !path.endsWith('/'))
     .map((path) => ({ path, content: readFileSync(join(root, path), 'utf8') }))
-    .filter(({ content }) => !content.includes('\0'))
-    .map(({ path, content }) => ({ status: 'A', path, added: allLines(content), read: () => content }));
+    .map(({ path, content }) => {
+      const binary = content.includes('\0');
+      return { status: 'A', path, added: binary ? new Map() : allLines(content), binary, read: () => content };
+    });
 }
 
 function stagedUnit(root) {
