@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { createRun, freePort, readInstance, start, waitUntilReady } from '../index.mjs';
+import { createRun, freePort, ownershipChecks, readInstance, start, waitUntilReady } from '../index.mjs';
 
 const fixture = path.join(import.meta.dirname, 'fixtures', 'server');
 const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-driver-test-'));
@@ -46,9 +46,9 @@ const serving = (port) => async () => {
   }
 };
 
-const launch = async ({ child = false, listenPort } = {}) => {
+const launch = async ({ child = false, port, listenPort } = {}) => {
   const { runId, dir } = createRun(runsDir);
-  const port = await freePort();
+  port ??= await freePort();
   const args = [fixture, String(listenPort ?? port), child ? '--child' : '--alone', dir];
   const instance = start({ dir, command: process.execPath, args, cwd: runsDir, port, label: 'fixture', match: dir, runId });
   startedPids.push(instance.pid);
@@ -85,4 +85,26 @@ test('a probe that never passes times out and reports not ready', async () => {
   const started = Date.now();
   assert.equal(await waitUntilReady(instance, async () => false, 1_500), false);
   assert.ok(Date.now() - started >= 1_500);
+});
+
+const checksByName = (instance) => Object.fromEntries(ownershipChecks(instance).map((check) => [check.name, check]));
+
+test('a run whose port another process listens on fails the ownership check', async () => {
+  const occupant = await launch();
+  assert.equal(await waitUntilReady(occupant.instance, serving(occupant.port), 15_000), true);
+  const owned = checksByName(occupant.instance);
+  assert.deepEqual(Object.keys(owned), ['process-alive', 'port-owned-by-this-run', 'process-is-this-runs-fixture']);
+  assert.ok(Object.values(owned).every((check) => check.ok), JSON.stringify(owned));
+
+  const listenPort = await freePort();
+  const { instance } = await launch({ port: occupant.port, listenPort });
+  assert.equal(await waitUntilReady(instance, serving(listenPort), 2_000), false);
+  const checks = checksByName(instance);
+  assert.equal(checks['process-alive'].ok, true);
+  assert.equal(checks['process-is-this-runs-fixture'].ok, true);
+  assert.equal(checks['port-owned-by-this-run'].ok, false);
+  assert.equal(
+    checks['port-owned-by-this-run'].detail,
+    `port ${occupant.port} listeners [${occupant.instance.pid}], expected [${instance.pid}]`,
+  );
 });

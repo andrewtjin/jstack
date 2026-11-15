@@ -57,6 +57,14 @@ function listeningPids(port) {
   return lsof.split(/\s+/).filter(Boolean).map(Number);
 }
 
+function commandLineOf(pid) {
+  if (isWindows) {
+    const query = `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`;
+    return spawnSync('powershell', ['-NoProfile', '-Command', query], { encoding: 'utf8' }).stdout.trim();
+  }
+  return spawnSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim();
+}
+
 function isAlive(pid) {
   try {
     process.kill(pid, 0);
@@ -64,6 +72,23 @@ function isAlive(pid) {
   } catch (error) {
     return error.code === 'EPERM';
   }
+}
+
+export function ownershipChecks(instance) {
+  const owners = listeningPids(instance.port);
+  return [
+    { name: 'process-alive', ok: isAlive(instance.pid), detail: `pid ${instance.pid}` },
+    {
+      name: 'port-owned-by-this-run',
+      ok: owners.length > 0 && owners.every((pid) => pid === instance.pid),
+      detail: `port ${instance.port} listeners [${owners.join(', ')}], expected [${instance.pid}]`,
+    },
+    {
+      name: `process-is-this-runs-${instance.label}`,
+      ok: commandLineOf(instance.pid).includes(instance.match),
+      detail: `command line of ${instance.pid} must reference ${instance.match}`,
+    },
+  ];
 }
 
 const sleep = (ms) => new Promise((wake) => setTimeout(wake, ms));
