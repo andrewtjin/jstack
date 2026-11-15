@@ -122,6 +122,7 @@ export async function stop(dir) {
     while (isAlive(pid) && Date.now() < deadline) await sleep(200);
     if (isAlive(pid)) return { ok: false, wasRunning, gone: false, killOutput, detail: `pid ${pid} still alive after kill` };
   }
-  if (listeningPids(port).includes(pid)) return { ok: false, wasRunning, gone: true, killOutput, detail: `port ${port} still held by ${pid}` };
-  return { ok: true, wasRunning, gone: true, killOutput, detail: `pid ${pid} gone, port ${port} free of it` };
+  const holders = listeningPids(port);
+  if (holders.length > 0) return { ok: false, wasRunning, gone: true, killOutput, detail: `port ${port} still held by ${holders.join(', ')}` };
+  return { ok: true, wasRunning, gone: true, killOutput, detail: `pid ${pid} gone, port ${port} free` };
 }

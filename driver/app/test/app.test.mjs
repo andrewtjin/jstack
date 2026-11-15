@@ -154,6 +154,21 @@ test('stop refuses a recorded pid whose command line does not match and leaves t
   assert.equal(await serving(other.port)(), true);
 });
 
+test('stop fails when its port is still listened on after the process is gone', async () => {
+  const occupant = await launch();
+  assert.equal(await waitUntilReady(occupant.instance, serving(occupant.port), 15_000), true);
+  const listenPort = await freePort();
+  const { dir, instance } = await launch({ port: occupant.port, listenPort });
+  assert.equal(await waitUntilReady(instance, serving(listenPort), 2_000), false);
+
+  const result = await stop(dir);
+  assert.equal(result.ok, false);
+  assert.equal(result.gone, true);
+  assert.equal(result.detail, `port ${occupant.port} still held by ${occupant.instance.pid}`);
+  assert.equal(alive(instance.pid), false);
+  assert.equal(alive(occupant.instance.pid), true);
+});
+
 test('stop on an already-stopped run succeeds', async () => {
   const { dir, port, instance } = await launch();
   assert.equal(await waitUntilReady(instance, serving(port), 15_000), true);
