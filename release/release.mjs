@@ -9,16 +9,28 @@ import { parseArgs } from 'node:util';
 const usage = [
   'Usage: node release/release.mjs [--source <repo>] [--to <directory>]',
   '',
-  'Makes the committed HEAD of <repo> the live copy that git hooks and skills run.',
+  'Makes the committed HEAD of <repo> the live copy that git hooks, skills and the plugin marketplace run.',
   'It clones HEAD beside the live copy, installs each package from its lockfile and runs its tests there,',
   'and swaps it in only if every test passes. The copy it replaces is kept at <directory>.prev.',
   'Edits in the working tree are never live; uncommitted changes in a package are refused.',
+  'If <repo>/plugins-fork is a git repository, its committed HEAD is released with it after its own checks pass.',
   '',
   '--source  repository to release (default: the one holding this script)',
   '--to      live directory (default: ~/.jstack)',
 ].join('\n');
 
-const packages = ['lint', 'driver/terminal'];
+const install = 'npm ci --no-audit --no-fund';
+
+const packageChecks = { lint: [install, 'node --test'], 'driver/terminal': [install, 'node --test'] };
+
+const pluginRepository = 'plugins-fork';
+
+const pluginChecks = [
+  'node scripts/generate-pstack-harness-trees.mjs --check',
+  'node scripts/check-pstack-links.mjs',
+  'node scripts/check-pstack-docs.mjs',
+  'node scripts/validate-plugins.mjs',
+];
 
 function git(...args) {
   const result = spawnSync('git', args, { encoding: 'utf8' });
@@ -59,24 +71,31 @@ function main() {
   const live = resolve(values.to ?? join(homedir(), '.jstack'));
   const next = `${live}.next`;
 
-  const uncommitted = git('-C', source, 'status', '--porcelain', '--', ...packages);
+  const plugins = join(source, pluginRepository);
+  const hasPlugins = existsSync(join(plugins, '.git'));
+  const uncommitted = [
+    git('-C', source, 'status', '--porcelain', '--', ...Object.keys(packageChecks)),
+    hasPlugins ? git('-C', plugins, 'status', '--porcelain') : '',
+  ].filter((lines) => lines !== '').join('\n');
   if (uncommitted !== '') {
     console.error(`release: uncommitted changes would not be released; commit them first:\n${uncommitted}`);
     return 1;
   }
-  const commit = git('-C', source, 'rev-parse', 'HEAD');
+  const commit = git('-C', source, 'rev-parse', '--short', 'HEAD');
+  const pluginCommit = hasPlugins ? git('-C', plugins, 'rev-parse', '--short', 'HEAD') : 'none (no repository beside the packages)';
 
   remove(next);
   git('clone', '--quiet', source, next);
-  for (const name of packages) {
-    const directory = join(next, name);
-    if (succeeds('npm ci --no-audit --no-fund', directory) && succeeds('node --test', directory)) continue;
+  if (hasPlugins) git('clone', '--quiet', plugins, join(next, pluginRepository));
+  const checks = { ...packageChecks, ...(hasPlugins ? { [pluginRepository]: pluginChecks } : {}) };
+  for (const [name, commands] of Object.entries(checks)) {
+    if (commands.every((command) => succeeds(command, join(next, name)))) continue;
     remove(next);
-    console.error(`release: ${name} failed its install or its tests at ${commit}; the live copy is unchanged`);
+    console.error(`release: ${name} failed its install or its checks; the live copy is unchanged`);
     return 1;
   }
   swapIn(next, live, `${live}.prev`);
-  console.log(`released ${commit} to ${live}`);
+  console.log(`released ${commit} with ${pluginRepository} ${pluginCommit} to ${live}`);
   return 0;
 }
 

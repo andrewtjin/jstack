@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 const releasePath = fileURLToPath(new URL('./release.mjs', import.meta.url));
 const packages = ['lint', 'driver/terminal'];
+const pluginRepository = 'plugins-fork';
+const pluginChecks = ['generate-pstack-harness-trees.mjs', 'check-pstack-links.mjs', 'check-pstack-docs.mjs', 'validate-plugins.mjs'];
 
 const isolatedHome = mkdtempSync(join(tmpdir(), 'release home '));
 writeFileSync(join(isolatedHome, 'gitconfig'), '');
@@ -49,7 +51,20 @@ function makeSource(t) {
     const result = spawnSync(process.execPath, [releasePath, '--source', root, '--to', live], { env: gitEnv, encoding: 'utf8' });
     return { code: result.status, output: result.stdout + result.stderr };
   };
+  const pluginGit = (...args) => git('-C', pluginRepository, ...args);
+  const withPlugins = () => {
+    mkdirSync(join(root, pluginRepository), { recursive: true });
+    pluginGit('init', '-q', '-b', 'main');
+    for (const script of pluginChecks) write(`${pluginRepository}/scripts/${script}`, '');
+    write(`${pluginRepository}/marker.txt`, 'one');
+    commitPlugins('first');
+  };
+  const commitPlugins = (message) => {
+    pluginGit('add', '-A');
+    pluginGit('commit', '-q', '-m', message);
+  };
   git('init', '-q', '-b', 'main');
+  write('.gitignore', `${pluginRepository}/\n`);
   for (const name of packages) {
     const manifest = { name: name.replace('/', '-'), version: '0.0.0', private: true, type: 'module' };
     write(`${name}/package.json`, JSON.stringify(manifest));
@@ -58,7 +73,7 @@ function makeSource(t) {
     write(`${name}/marker.txt`, 'one');
   }
   commit('first');
-  return { live, write, commit, release };
+  return { live, write, commit, release, withPlugins, commitPlugins };
 }
 
 function marker(directory, name = 'lint') {
@@ -91,6 +106,36 @@ test('release: a failing test stops the release and leaves the live copy untouch
   assert.equal(released.code, 1, released.output);
   assert.equal(marker(source.live), 'one', 'the live copy should still be the first release');
   assert.ok(!existsSync(`${source.live}.next`), 'the rejected candidate should be removed');
+});
+
+test('release: the plugin repository beside the packages is released from its own committed HEAD', (t) => {
+  const source = makeSource(t);
+  source.withPlugins();
+  const released = source.release();
+  assert.equal(released.code, 0, released.output);
+  assert.equal(marker(source.live, pluginRepository), 'one');
+});
+
+test('release: uncommitted changes in the plugin repository are refused', (t) => {
+  const source = makeSource(t);
+  source.withPlugins();
+  source.write(`${pluginRepository}/marker.txt`, 'two');
+  const released = source.release();
+  assert.equal(released.code, 1, released.output);
+  assert.match(released.output, /uncommitted/);
+  assert.ok(!existsSync(source.live), 'nothing should have been released');
+});
+
+test('release: a failing plugin check stops the release and leaves the live copy untouched', (t) => {
+  const source = makeSource(t);
+  source.withPlugins();
+  assert.equal(source.release().code, 0);
+  source.write(`${pluginRepository}/marker.txt`, 'two');
+  source.write(`${pluginRepository}/scripts/check-pstack-links.mjs`, 'process.exit(1);\n');
+  source.commitPlugins('break a link');
+  const released = source.release();
+  assert.equal(released.code, 1, released.output);
+  assert.equal(marker(source.live, pluginRepository), 'one', 'the live plugins should still be the first release');
 });
 
 test('release: a later release replaces the live copy and keeps the one before it', (t) => {
