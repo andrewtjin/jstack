@@ -16,9 +16,10 @@ Modes:
   --staged               the index against HEAD
   --worktree             staged, unstaged and untracked (not ignored) files against HEAD (default)
   --range <base>..<head> every commit in the range, each diffed against its first parent,
-                         plus each commit message; merge commits are checked by message only
+                         plus every line of each stored commit message; merge commits are checked by message only
   --message-file <path>  only the commit message rules, on a commit message file (for a commit-msg hook);
-                         lines starting with # and everything below a scissors line are skipped
+                         lines starting with # are checked, since git keeps them for -m and -F,
+                         and everything below a scissors line (the diff git commit -v appends) is skipped
 
 Options:
   --repo <path>  repository to check (default: current directory)

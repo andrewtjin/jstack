@@ -76,6 +76,30 @@ test('hooks: a commit message with an attribution trailer is rejected', (t) => {
   assert.equal(commitCount(repo), '1', 'no commit should have been created');
 });
 
+test('hooks: an attribution line starting with # in a -m message is rejected, because git keeps it', (t) => {
+  const repo = repoWithHooks(t);
+  repo.write('b.ts', 'export const b = 2;\n');
+  repo.git('add', '-A');
+  const commit = spawnSync('git', ['commit', '-m', 'fix', '-m', '# Co-Authored-By: Claude <noreply@anthropic.com>'], { cwd: repo.root, env: isolatedGitEnv, encoding: 'utf8' });
+  assert.notEqual(commit.status, 0, 'the commit should be blocked');
+  assert.match(commit.stdout + commit.stderr, /COMMIT_EDITMSG:3: no-ai-attribution/);
+  assert.equal(commitCount(repo), '1', 'no commit should have been created');
+});
+
+test('hooks: a message with a scissors line passes the hook, and --range then catches what git stored below it', (t) => {
+  const repo = repoWithHooks(t);
+  const base = repo.git('rev-parse', 'HEAD').trim();
+  repo.write('b.ts', 'export const b = 2;\n');
+  repo.git('add', '-A');
+  const messagePath = join(repo.root, '.git', 'message.txt');
+  writeFileSync(messagePath, 'fix\n\n# ------------------------ >8 ------------------------\nCo-Authored-By: Claude <noreply@anthropic.com>\n');
+  const commit = spawnSync('git', ['commit', '-F', messagePath], { cwd: repo.root, env: isolatedGitEnv, encoding: 'utf8' });
+  assert.equal(commit.status, 0, commit.stdout + commit.stderr);
+  const checked = repo.run('--range', `${base}..HEAD`);
+  assert.equal(checked.code, 1);
+  assert.match(checked.stdout, /:COMMIT_MSG:4: no-ai-attribution/);
+});
+
 test('hooks: a commit made in a linked worktree is covered by the main install', (t) => {
   const repo = repoWithHooks(t);
   const worktree = `${repo.root} linked`;

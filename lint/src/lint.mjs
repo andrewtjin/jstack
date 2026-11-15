@@ -34,17 +34,17 @@ function readConfig(root) {
   return Object.fromEntries(allowKeys.map((key) => [key, globList(config, key)]));
 }
 
-function messageLines(message) {
+function messageLines(message, { cutAtScissors }) {
   const lines = new Map();
   for (const [index, text] of message.split('\n').entries()) {
-    if (scissorsLine.test(text)) break;
-    if (!text.startsWith('#')) lines.set(index + 1, text);
+    if (cutAtScissors && scissorsLine.test(text)) break;
+    lines.set(index + 1, text);
   }
   return lines;
 }
 
-function checkMessage(path, message) {
-  const lines = messageLines(message);
+function checkMessage(path, message, options) {
+  const lines = messageLines(message, options);
   return [...checkAttribution(path, lines), ...checkMessageBytes(path, lines)];
 }
 
@@ -63,7 +63,7 @@ function addUnit(report, unit, config) {
     ...checkMarkdown(unit.files, config.markdownAllow),
     ...checkEmptyFiles(unit.files, config.emptyFilesAllow),
     ...checkFileBytes(liveFiles, config.byteOrderMarkAllow),
-    ...(unit.message === null ? [] : checkMessage('COMMIT_MSG', unit.message)),
+    ...(unit.message === null ? [] : checkMessage('COMMIT_MSG', unit.message, { cutAtScissors: false })),
   ];
   report.violations.push(...violations.map((violation) => ({ ...violation, commit })));
   if (unit.files.some((file) => file.path === configName || file.oldPath === configName)) {
@@ -88,6 +88,6 @@ export function lintRepository({ repo, mode, range }) {
 
 export function lintMessageFile(path) {
   const report = emptyReport();
-  report.violations = checkMessage(path, readFileSync(path, 'utf8'));
+  report.violations = checkMessage(path, readFileSync(path, 'utf8'), { cutAtScissors: true });
   return report;
 }

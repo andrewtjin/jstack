@@ -147,15 +147,33 @@ test('--range with a bad revision exits 2', (t) => {
   assert.equal(repo.run('--range', 'nope..HEAD').code, 2);
 });
 
-test('--message-file checks a commit message, skipping git comment lines', (t) => {
+test('--message-file checks a commit message, including lines starting with #, since -m and -F keep them', (t) => {
   const repo = makeRepo(t);
   const messagePath = join(repo.root, 'MSG with space.txt');
   writeFileSync(messagePath, 'fix Claude session attach\n\n# Co-Authored-By: Claude <noreply@anthropic.com>\n');
-  assert.equal(runCli(['--message-file', messagePath]).code, 0, 'git strips # lines, so they are not checked');
+  assert.deepEqual(violationsOf(runCli(['--message-file', messagePath]).stdout), [`${messagePath}:3:no-ai-attribution`]);
   writeFileSync(messagePath, 'subject\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n');
   const { code, stdout } = runCli(['--message-file', messagePath]);
   assert.equal(code, 1);
   assert.deepEqual(violationsOf(stdout), [`${messagePath}:3:no-ai-attribution`]);
+});
+
+test('--message-file stops at the scissors line, so the diff git commit -v appends is not scanned', (t) => {
+  const repo = makeRepo(t);
+  const messagePath = join(repo.root, 'MSG.txt');
+  writeFileSync(messagePath, 'subject\n\n# ------------------------ >8 ------------------------\n+Co-Authored-By: Claude <noreply@anthropic.com>\n');
+  assert.equal(runCli(['--message-file', messagePath]).code, 0);
+});
+
+test('--range checks every line of a stored message: # lines and lines below a scissors line', (t) => {
+  const repo = makeRepo(t);
+  const base = repo.commitAll('base');
+  const commented = repo.commitAll('fix\n\n# Co-Authored-By: Claude <noreply@anthropic.com>');
+  const cut = repo.commitAll('fix\n\n# ------------------------ >8 ------------------------\nCo-Authored-By: Claude <noreply@anthropic.com>');
+  assert.deepEqual(violationsOf(repo.run('--range', `${base}..HEAD`).stdout), [
+    `${commented.slice(0, 7)}:COMMIT_MSG:3:no-ai-attribution`,
+    `${cut.slice(0, 7)}:COMMIT_MSG:4:no-ai-attribution`,
+  ]);
 });
 
 test('--message-file on a missing file exits 2', () => {
