@@ -1,0 +1,17 @@
+// No file extension, so `node --test` does not collect this fixture as a test file.
+import { spawn } from 'node:child_process';
+import http from 'node:http';
+
+const [port, mode] = process.argv.slice(2);
+const lifetimeMs = 120_000;
+
+if (mode === '--child') {
+  const idle = `setTimeout(() => {}, ${lifetimeMs})`;
+  // On Windows a non-detached child dies with this process's job, hiding a missing tree kill.
+  const child = spawn(process.execPath, ['-e', idle], { detached: process.platform === 'win32', stdio: 'ignore' });
+  console.log(`child ${child.pid}`);
+}
+
+http.createServer((request, response) => response.end(String(process.pid))).listen(Number(port), '127.0.0.1');
+console.log(`pid ${process.pid}`);
+setTimeout(() => process.exit(0), lifetimeMs);

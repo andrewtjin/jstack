@@ -1,0 +1,79 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
+import { join } from 'node:path';
+
+const isWindows = process.platform === 'win32';
+
+export function timestamp() {
+  return new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-');
+}
+
+export function createRun(runsDir) {
+  const runId = `run-${timestamp()}-${Math.random().toString(16).slice(2, 6)}`;
+  const dir = join(runsDir, runId);
+  mkdirSync(dir, { recursive: true });
+  return { runId, dir };
+}
+
+export const instancePath = (dir) => join(dir, 'instance.json');
+
+export function readInstance(dir) {
+  return existsSync(instancePath(dir)) ? JSON.parse(readFileSync(instancePath(dir), 'utf8')) : undefined;
+}
+
+export function freePort() {
+  return new Promise((resolvePort, rejectPort) => {
+    const probe = net.createServer();
+    probe.once('error', rejectPort);
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address();
+      probe.close(() => resolvePort(port));
+    });
+  });
+}
+
+export function start({ dir, command, args, cwd, port, label, match, ...fields }) {
+  const log = join(dir, 'server.log');
+  const logFd = openSync(log, 'a');
+  const child = spawn(command, args, { cwd, detached: true, stdio: ['ignore', logFd, logFd], windowsHide: true });
+  closeSync(logFd);
+  child.unref();
+  const instance = { ...fields, pid: child.pid, port, label, match, log, startedAt: new Date().toISOString() };
+  writeFileSync(instancePath(dir), JSON.stringify(instance, null, 2));
+  return instance;
+}
+
+function listeningPids(port) {
+  if (isWindows) {
+    const netstat = spawnSync('netstat', ['-ano', '-p', 'TCP'], { encoding: 'utf8' }).stdout;
+    return netstat
+      .split(/\r?\n/)
+      .map((line) => /^\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)/.exec(line))
+      .filter((match) => match !== null && Number(match[1]) === port)
+      .map((match) => Number(match[2]));
+  }
+  const lsof = spawnSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'], { encoding: 'utf8' }).stdout;
+  return lsof.split(/\s+/).filter(Boolean).map(Number);
+}
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
+const sleep = (ms) => new Promise((wake) => setTimeout(wake, ms));
+
+export async function waitUntilReady(instance, probe, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!isAlive(instance.pid)) return false;
+    if (listeningPids(instance.port).includes(instance.pid) && (await probe())) return true;
+    await sleep(300);
+  }
+  return false;
+}
