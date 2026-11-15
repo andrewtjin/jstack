@@ -7,6 +7,7 @@ const cliPath = fileURLToPath(new URL('./diff-lint.mjs', import.meta.url));
 const lintArgumentsByHook = {
   'pre-commit': () => ['--staged'],
   'commit-msg': ([messageFile]) => ['--message-file', messageFile],
+  'pre-push': ([remote]) => ['--pre-push', remote],
 };
 
 const [hookName, ...hookArguments] = process.argv.slice(2);
@@ -16,12 +17,14 @@ if (!lintArguments) {
   process.exit(1);
 }
 
+const action = hookName === 'pre-push' ? 'push' : 'commit';
+
 const blockedByStatus = {
-  1: 'diff-lint: commit blocked. Fix the lines listed above and commit again.',
-  other: 'diff-lint: commit blocked because the linter itself failed. This is a tooling fault, not a fault in the change. Report it; do not bypass the hook.',
+  1: `diff-lint: ${action} blocked. Fix the lines listed above and ${action} again.`,
+  other: `diff-lint: ${action} blocked because the linter itself failed. This is a tooling fault, not a fault in the change. Report it; do not bypass the hook.`,
 };
 
-const lint = spawnSync(process.execPath, [cliPath, ...lintArguments(hookArguments)], { encoding: 'utf8', maxBuffer: Infinity });
+const lint = spawnSync(process.execPath, [cliPath, ...lintArguments(hookArguments)], { encoding: 'utf8', maxBuffer: Infinity, stdio: ['inherit', 'pipe', 'pipe'] });
 // The linter's output is captured so a reader that stops listening cannot change the verdict.
 for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
 process.stdout.write(lint.stdout ?? '');

@@ -1,4 +1,5 @@
-import { lintMessageFile, lintRepository } from './lint.mjs';
+import { readFileSync } from 'node:fs';
+import { lintMessageFile, lintPush, lintRepository } from './lint.mjs';
 import { formatJson, formatText } from './report.mjs';
 
 const exitClean = 0;
@@ -10,6 +11,7 @@ const helpText = `diff-lint: fail only what a git diff adds. Old code never fail
 Usage:
   node bin/diff-lint.mjs [--staged | --worktree | --range <base>..<head>] [--repo <path>] [--json]
   node bin/diff-lint.mjs --message-file <path>
+  node bin/diff-lint.mjs --pre-push <remote> [--repo <path>] [--json] < ref lines
   node bin/diff-lint.mjs --help
 
 Modes:
@@ -20,14 +22,20 @@ Modes:
   --message-file <path>  only the commit message rules, on a commit message file (for a commit-msg hook);
                          lines starting with # are checked, since git keeps them for -m and -F,
                          and everything below a scissors line (the diff git commit -v appends) is skipped
+  --pre-push <remote>    for a pre-push hook, the backstop for commits made without the commit hooks (rebase,
+                         am, cherry-pick): reads git's "<local ref> <local sha> <remote ref> <remote sha>" lines
+                         from stdin and checks each outgoing commit the remote does not have, every line of its
+                         message and its added lines, for no-ai-attribution only, with that commit's own
+                         attributionAllow. For a new branch the outgoing commits are those not reachable from
+                         any ref of <remote>. A push that deletes a ref checks nothing.
 
 Options:
   --repo <path>  repository to check (default: current directory)
   --json         print one JSON object instead of text
 
 Config:
-  .diff-lint.json at the repo root, read from what is checked: the index for --staged, each commit for --range,
-  the working tree for --worktree. Where it is absent there are no allow entries.
+  .diff-lint.json at the repo root, read from what is checked: the index for --staged, each commit for
+  --range and --pre-push, the working tree for --worktree. Where it is absent there are no allow entries.
 
 Rules:
   terse-comments      an added comment must be one terse line (JS/TS: .js .jsx .ts .tsx .mjs .cjs .mts .cts;
@@ -59,7 +67,7 @@ Rules:
                       starts with one or holds a control character other than tab, newline or carriage return.
 
 Output:
-  one line per violation: path:line: rule-id: message   (range mode prefixes the commit: sha:path)
+  one line per violation: path:line: rule-id: message   (range and pre-push prefix the commit: sha:path)
   WARN lines, a summary line, then the extensions not checked for comments (files git diffs as binary
   are counted as "binary (not read as text)" and checked by no rule but no-new-markdown), the
   number of allowed directives the diff added, and the number of allowed comments it added.
@@ -69,14 +77,14 @@ Exit codes: 0 clean, 1 violations, 2 usage or internal error.`;
 class UsageError extends Error {}
 
 function parseArguments(argv) {
-  const options = { mode: null, range: null, repo: process.cwd(), json: false, messageFile: null, help: false };
+  const options = { mode: null, range: null, remote: null, repo: process.cwd(), json: false, messageFile: null, help: false };
   const valueAfter = (index, flag) => {
     const value = argv[index + 1];
     if (value === undefined || value.startsWith('--')) throw new UsageError(`${flag} needs a value`);
     return value;
   };
   const setMode = (mode) => {
-    if (options.mode !== null) throw new UsageError('choose one of --staged, --worktree, --range');
+    if (options.mode !== null) throw new UsageError('choose one of --staged, --worktree, --range, --pre-push');
     options.mode = mode;
   };
   for (let index = 0; index < argv.length; index += 1) {
@@ -89,6 +97,10 @@ function parseArguments(argv) {
       options.range = valueAfter(index, flag);
       index += 1;
       if (!/^[^-].*\.\..+$/.test(options.range)) throw new UsageError('--range needs <base>..<head>');
+    } else if (flag === '--pre-push') {
+      setMode('pre-push');
+      options.remote = valueAfter(index, flag);
+      index += 1;
     } else if (flag === '--repo') {
       options.repo = valueAfter(index, flag);
       index += 1;
@@ -101,6 +113,12 @@ function parseArguments(argv) {
   if (options.messageFile !== null && options.mode !== null) throw new UsageError('--message-file cannot be combined with a diff mode');
   options.mode ??= 'worktree';
   return options;
+}
+
+function lint(options) {
+  if (options.messageFile !== null) return lintMessageFile(options.messageFile);
+  if (options.mode === 'pre-push') return lintPush({ ...options, refUpdates: readFileSync(0, 'utf8') });
+  return lintRepository(options);
 }
 
 export function run(argv) {
@@ -117,7 +135,7 @@ export function run(argv) {
     return exitClean;
   }
   try {
-    const report = options.messageFile !== null ? lintMessageFile(options.messageFile) : lintRepository(options);
+    const report = lint(options);
     process.stdout.write(`${options.json ? formatJson(report) : formatText(report)}\n`);
     return report.violations.length > 0 ? exitViolations : exitClean;
   } catch (error) {

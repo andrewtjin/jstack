@@ -16,7 +16,7 @@ function violationsOf(stdout) {
 test('--help prints usage for every flag and exits 0', () => {
   const { code, stdout } = runCli(['--help']);
   assert.equal(code, 0);
-  for (const flag of ['--staged', '--worktree', '--range', '--repo', '--json', '--message-file']) {
+  for (const flag of ['--staged', '--worktree', '--range', '--repo', '--json', '--message-file', '--pre-push']) {
     assert.ok(stdout.includes(flag), `help must document ${flag}`);
   }
 });

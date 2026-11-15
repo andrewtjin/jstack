@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isolatedGitEnv, makeRepo } from './helpers.mjs';
@@ -172,4 +173,123 @@ test('hooks: remove deletes the installed hooks so commits are unchecked again',
 test('hooks: a path that is not a repository exits 2', () => {
   const result = install(join(fileURLToPath(new URL('.', import.meta.url)), 'no such repo'));
   assert.equal(result.code, 2, result.output);
+});
+
+const credit = 'Co-Authored-By: Claude <noreply@anthropic.com>';
+
+function repoWithRemote(t) {
+  const repo = repoWithHooks(t);
+  const remote = mkdtempSync(join(tmpdir(), 'diff lint remote '));
+  t.after(() => rmSync(remote, { recursive: true, force: true }));
+  const inRemote = (...args) => spawnSync('git', args, { cwd: remote, env: isolatedGitEnv, encoding: 'utf8' });
+  inRemote('init', '-q', '--bare', '-b', 'main');
+  repo.git('remote', 'add', 'origin', remote);
+  const push = (...args) => {
+    const result = spawnSync('git', ['push', 'origin', ...args], { cwd: repo.root, env: isolatedGitEnv, encoding: 'utf8' });
+    return { code: result.status, output: result.stdout + result.stderr };
+  };
+  const remoteHead = (branch) => inRemote('rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).stdout.trim();
+  const commitUnchecked = (message) => {
+    repo.git('add', '-A');
+    repo.git('commit', '-q', '--no-verify', '-m', message);
+    return repo.git('rev-parse', 'HEAD').trim();
+  };
+  return { ...repo, push, remoteHead, commitUnchecked };
+}
+
+test('pre-push: install adds the hook, a clean push goes through and remove deletes the hook', (t) => {
+  const repo = repoWithRemote(t);
+  const hook = join(repo.root, '.git', 'hooks', 'pre-push');
+  assert.ok(existsSync(hook), 'pre-push should be installed');
+  repo.write('b.ts', 'export const b = 2;\n');
+  const head = repo.commitAll('add b');
+  const pushed = repo.push('main');
+  assert.equal(pushed.code, 0, pushed.output);
+  assert.equal(repo.remoteHead('main'), head);
+  assert.equal(install('--remove', repo.root).code, 0);
+  assert.ok(!existsSync(hook), 'pre-push should be removed');
+});
+
+test('pre-push: a --no-verify commit with attribution in its message is rejected, naming the commit and line', (t) => {
+  const repo = repoWithRemote(t);
+  assert.equal(repo.push('main').code, 0);
+  const before = repo.remoteHead('main');
+  repo.write('b.ts', 'export const b = 2;\n');
+  const bad = repo.commitUnchecked(`add b\n\n# ${credit}`);
+  const pushed = repo.push('main');
+  assert.notEqual(pushed.code, 0, 'the push should be blocked');
+  assert.match(pushed.output, new RegExp(`${bad.slice(0, 7)}:COMMIT_MSG:3: no-ai-attribution`));
+  assert.match(pushed.output, /push blocked/);
+  assert.equal(repo.remoteHead('main'), before, 'the remote ref must not move');
+});
+
+test('pre-push: a commit made by git am with attribution in an added line is rejected', (t) => {
+  const repo = repoWithRemote(t);
+  assert.equal(repo.push('main').code, 0);
+  const before = repo.remoteHead('main');
+  repo.git('checkout', '-q', '-b', 'elsewhere');
+  repo.write('credits.txt', `thanks\n${credit}\n`);
+  repo.commitUnchecked('add credits');
+  repo.write('.git/credits.patch', repo.git('format-patch', '-1', '--stdout'));
+  repo.git('checkout', '-q', 'main');
+  repo.git('am', '-q', '.git/credits.patch');
+  const applied = repo.git('rev-parse', 'HEAD').trim();
+  const pushed = repo.push('main');
+  assert.notEqual(pushed.code, 0, 'the push should be blocked');
+  assert.match(pushed.output, new RegExp(`${applied.slice(0, 7)}:credits.txt:2: no-ai-attribution`));
+  assert.equal(repo.remoteHead('main'), before, 'the remote ref must not move');
+});
+
+test('pre-push: only no-ai-attribution is checked, honouring the commit\'s own attributionAllow', (t) => {
+  const repo = repoWithRemote(t);
+  repo.write('.diff-lint.json', JSON.stringify({ attributionAllow: ['test/**'] }));
+  repo.write('test/quote.txt', `${credit}\n`);
+  repo.write('NOTES.md', '# notes\n');
+  repo.write('c.ts', '/** doc */\nexport const c = 3;\n');
+  repo.commitUnchecked('add quotes, notes and c');
+  const pushed = repo.push('main');
+  assert.equal(pushed.code, 0, pushed.output);
+});
+
+test('pre-push: commits the remote already has are not checked again', (t) => {
+  const repo = repoWithRemote(t);
+  repo.write('b.ts', 'export const b = 2;\n');
+  repo.commitUnchecked(`add b\n\n${credit}`);
+  assert.equal(repo.push('--no-verify', 'main').code, 0);
+  repo.write('c.ts', 'export const c = 3;\n');
+  const head = repo.commitAll('add c');
+  const pushed = repo.push('main');
+  assert.equal(pushed.code, 0, pushed.output);
+  assert.equal(repo.remoteHead('main'), head);
+});
+
+test('pre-push: a new branch is checked only for the commits the remote lacks', (t) => {
+  const repo = repoWithRemote(t);
+  repo.write('b.ts', 'export const b = 2;\n');
+  const old = repo.commitUnchecked(`add b\n\n${credit}`);
+  assert.equal(repo.push('--no-verify', 'main').code, 0);
+  repo.git('checkout', '-q', '-b', 'feature');
+  repo.write('c.ts', 'export const c = 3;\n');
+  repo.commitAll('add c');
+  const clean = repo.push('feature');
+  assert.equal(clean.code, 0, clean.output);
+  repo.git('checkout', '-q', '-b', 'tainted');
+  repo.write('d.ts', 'export const d = 4;\n');
+  const bad = repo.commitUnchecked(`add d\n\n${credit}`);
+  const pushed = repo.push('tainted');
+  assert.notEqual(pushed.code, 0, 'the push should be blocked');
+  assert.match(pushed.output, new RegExp(`${bad.slice(0, 7)}:COMMIT_MSG:3: no-ai-attribution`));
+  assert.doesNotMatch(pushed.output, new RegExp(old.slice(0, 7)));
+  assert.equal(repo.remoteHead('tainted'), '', 'the branch must not be created');
+});
+
+test('pre-push: a push that deletes a ref checks nothing', (t) => {
+  const repo = repoWithRemote(t);
+  repo.git('checkout', '-q', '-b', 'tainted');
+  repo.write('d.ts', 'export const d = 4;\n');
+  repo.commitUnchecked(`add d\n\n${credit}`);
+  assert.equal(repo.push('--no-verify', 'tainted').code, 0);
+  const deleted = repo.push('--delete', 'tainted');
+  assert.equal(deleted.code, 0, deleted.output);
+  assert.equal(repo.remoteHead('tainted'), '');
 });

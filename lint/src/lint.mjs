@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { allLines } from './diff.mjs';
-import { collectUnits, repositoryRoot } from './git.mjs';
+import { collectUnits, outgoingUnits, repositoryRoot } from './git.mjs';
 import { checkComments } from './rules/terse-comments.mjs';
 import { checkAttribution } from './rules/no-ai-attribution.mjs';
 import { checkMarkdown, globToRegExp } from './rules/no-new-markdown.mjs';
@@ -15,7 +15,7 @@ const configChangedWarning = `${configName} is changed by this diff; its ${allow
 
 const binaryLabel = 'binary (not read as text)';
 
-const scissorsLine =/^# -+ >8 -+$/;
+const scissorsLine = /^# -+ >8 -+$/;
 
 function globList(config, key) {
   const globs = config[key] ?? [];
@@ -61,10 +61,9 @@ function checkFileAttribution(files, attributionAllow) {
     .flatMap((file) => checkAttribution(file.path, file.oldPath !== undefined && mayQuote(file.oldPath) ? allLines(file.read()) : file.added));
 }
 
-function addUnit(report, unit, config) {
-  const commit = unit.commit ?? undefined;
-  const liveFiles = unit.files.filter((file) => file.status !== 'D');
-  const textFiles = liveFiles.filter((file) => !file.binary);
+const noComments = { violations: [], notChecked: new Map(), directives: 0, commentsAdded: 0 };
+
+function checkAllRules(unit, config, textFiles) {
   const comments = checkComments(textFiles, { docCommentsAllow: config.docCommentsAllow });
   const violations = [
     ...comments.violations,
@@ -74,6 +73,22 @@ function addUnit(report, unit, config) {
     ...checkFileBytes(textFiles, config.byteOrderMarkAllow),
     ...(unit.message === null ? [] : checkMessage('COMMIT_MSG', unit.message, { cutAtScissors: false })),
   ];
+  return { comments, violations };
+}
+
+function checkAttributionOnly(unit, config, textFiles) {
+  const violations = [
+    ...checkFileAttribution(textFiles, config.attributionAllow),
+    ...checkAttribution('COMMIT_MSG', messageLines(unit.message, { cutAtScissors: false })),
+  ];
+  return { comments: noComments, violations };
+}
+
+function addUnit(report, unit, checkUnit) {
+  const commit = unit.commit ?? undefined;
+  const liveFiles = unit.files.filter((file) => file.status !== 'D');
+  const textFiles = liveFiles.filter((file) => !file.binary);
+  const { comments, violations } = checkUnit(unit, parseConfig(unit.readSnapshot(configName)), textFiles);
   report.violations.push(...violations.map((violation) => ({ ...violation, commit })));
   if (unit.files.some((file) => file.path === configName || file.oldPath === configName)) {
     report.warnings.push(commit ? `${commit.slice(0, 7)}: ${configChangedWarning}` : configChangedWarning);
@@ -83,15 +98,20 @@ function addUnit(report, unit, config) {
   report.directivesAdded += comments.directives;
   report.commentsAdded += comments.commentsAdded;
   report.changedFiles += unit.files.length;
+  if (report.commits !== null) report.commits += 1;
 }
 
 export function lintRepository({ repo, mode, range }) {
   const root = repositoryRoot(repo);
   const report = { ...emptyReport(), changedFiles: 0, commits: mode === 'range' ? 0 : null };
-  for (const unit of collectUnits(root, mode, range)) {
-    addUnit(report, unit, parseConfig(unit.readSnapshot(configName)));
-    if (mode === 'range') report.commits += 1;
-  }
+  for (const unit of collectUnits(root, mode, range)) addUnit(report, unit, checkAllRules);
+  return report;
+}
+
+export function lintPush({ repo, remote, refUpdates }) {
+  const root = repositoryRoot(repo);
+  const report = { ...emptyReport(), changedFiles: 0, commits: 0, attributionOnly: true };
+  for (const unit of outgoingUnits(root, remote, refUpdates)) addUnit(report, unit, checkAttributionOnly);
   return report;
 }
 

@@ -7,14 +7,15 @@ import { fileURLToPath } from 'node:url';
 const usage = [
   'Usage: node bin/install-hooks.mjs [--remove] <repo> [<repo> ...]',
   '',
-  'Installs pre-commit and commit-msg hooks that run diff-lint on every commit in each repository.',
+  'Installs pre-commit and commit-msg hooks that run diff-lint on every commit in each repository,',
+  'and a pre-push hook that checks outgoing commits for no-ai-attribution, since rebase, am and cherry-pick skip the commit hooks.',
   'Linked worktrees share the hooks of their main repository.',
   'A hook this tool did not write is never overwritten or removed; it is reported and the exit code is 1.',
   'A hook counts as written by this tool only if it is exactly the two lines this tool writes, from any install location.',
   '--remove deletes the hooks this tool installed.',
 ].join('\n');
 
-const hookNames = ['pre-commit', 'commit-msg'];
+const hookNames = ['pre-commit', 'commit-msg', 'pre-push'];
 const hookRunnerPath = fileURLToPath(new URL('./hook.mjs', import.meta.url)).replaceAll('\\', '/');
 function hookScript(hookName, runnerPath = hookRunnerPath) {
   return `#!/bin/sh\nexec node "${runnerPath}" ${hookName} "$@"\n`;

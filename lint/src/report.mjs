@@ -11,6 +11,7 @@ function summaryLine(report) {
   if (report.changedFiles !== null) parts.push(counted(report.changedFiles, 'changed file'));
   if (report.commits !== null) parts.push(counted(report.commits, 'commit'));
   if (report.changedFiles === null) parts.push('commit message only');
+  if (report.attributionOnly) parts.push('no-ai-attribution only');
   return `diff-lint: ${parts.join(', ')}`;
 }
 

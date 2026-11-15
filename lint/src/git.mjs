@@ -72,6 +72,23 @@ function commitUnit(root, commit) {
   return { commit, message, files, readSnapshot };
 }
 
+const zeroSha = /^0+$/;
+
+function commitExists(root, sha) {
+  return spawnSync('git', ['cat-file', '-e', `${sha}^{commit}`], { cwd: root }).status === 0;
+}
+
+export function outgoingUnits(root, remote, refUpdates) {
+  const commits = new Set();
+  for (const line of refUpdates.split('\n')) {
+    const [, localSha, , remoteSha] = line.trim().split(' ');
+    if (localSha === undefined || zeroSha.test(localSha)) continue;
+    const remoteHas = !zeroSha.test(remoteSha) && commitExists(root, remoteSha) ? [`^${remoteSha}`] : ['--not', `--remotes=${remote}`];
+    for (const commit of runGit(root, ['rev-list', '--reverse', localSha, ...remoteHas]).split('\n').filter(Boolean)) commits.add(commit);
+  }
+  return [...commits].map((commit) => commitUnit(root, commit));
+}
+
 export function collectUnits(root, mode, range) {
   if (mode === 'staged') return [stagedUnit(root)];
   if (mode === 'worktree') return [worktreeUnit(root)];
