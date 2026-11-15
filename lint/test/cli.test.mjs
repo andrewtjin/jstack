@@ -296,6 +296,30 @@ test('the current directory is the default repo', (t) => {
   assert.deepEqual(violationsOf(runCli(['--worktree'], { cwd: repo.root }).stdout), ['a.ts:1:terse-comments']);
 });
 
+test('git mv of an allowed markdown file to a path that is not allowed is a new markdown file', (t) => {
+  const repo = makeRepo(t);
+  repo.write('notes/CLAUDE.md', '# rules\n');
+  const base = repo.commitAll('base');
+  repo.git('mv', 'notes/CLAUDE.md', 'notes/lessons.md');
+  assert.deepEqual(violationsOf(repo.run('--staged').stdout), ['notes/lessons.md:1:no-new-markdown']);
+  const moved = repo.commitAll('move');
+  assert.deepEqual(violationsOf(repo.run('--range', `${base}..HEAD`).stdout), [`${moved.slice(0, 7)}:notes/lessons.md:1:no-new-markdown`]);
+});
+
+test('a file moved out of attributionAllow is checked on every line, not only the added ones', (t) => {
+  const repo = makeRepo(t);
+  repo.write('.diff-lint.json', JSON.stringify({ attributionAllow: ['test/**'] }));
+  repo.write('test/quote.txt', 'one\ntwo\nthree\nfour\nfive\nsix\nCo-Authored-By: Claude <noreply@anthropic.com>\nseven\n');
+  const base = repo.commitAll('base');
+  mkdirSync(join(repo.root, 'src'));
+  repo.git('mv', 'test/quote.txt', 'src/release-notes.txt');
+  repo.write('src/release-notes.txt', 'one\ntwo\nthree\nfour\nfive\nsix\nCo-Authored-By: Claude <noreply@anthropic.com>\nseven\neight\n');
+  repo.git('add', '-A');
+  assert.deepEqual(violationsOf(repo.run('--staged').stdout), ['src/release-notes.txt:7:no-ai-attribution']);
+  const moved = repo.commitAll('move');
+  assert.deepEqual(violationsOf(repo.run('--range', `${base}..HEAD`).stdout), [`${moved.slice(0, 7)}:src/release-notes.txt:7:no-ai-attribution`]);
+});
+
 test('only added lines of a modified markdown file are checked, and it is not new', (t) => {
   const repo = makeRepo(t);
   repo.write('notes.md', '# notes\n');

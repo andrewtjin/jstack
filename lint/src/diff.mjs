@@ -43,6 +43,12 @@ function addedLines(sectionLines) {
   return added;
 }
 
+export function allLines(content) {
+  const lines = content.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  return new Map(lines.map((text, index) => [index + 1, text]));
+}
+
 export function parseDiff(nameStatusZ, patch) {
   const entries = parseNameStatus(nameStatusZ);
   const sections = splitPatch(patch);

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { allLines } from './diff.mjs';
 import { collectUnits, repositoryRoot } from './git.mjs';
 import { checkComments } from './rules/terse-comments.mjs';
 import { checkAttribution } from './rules/no-ai-attribution.mjs';
@@ -52,14 +53,21 @@ function emptyReport() {
   return { violations: [], warnings: [], changedFiles: null, commits: null, notChecked: new Map(), directivesAdded: 0, commentsAdded: 0 };
 }
 
+function checkFileAttribution(files, attributionAllow) {
+  const allow = attributionAllow.map(globToRegExp);
+  const mayQuote = (path) => allow.some((glob) => glob.test(path));
+  return files
+    .filter((file) => !mayQuote(file.path))
+    .flatMap((file) => checkAttribution(file.path, file.oldPath !== undefined && mayQuote(file.oldPath) ? allLines(file.read()) : file.added));
+}
+
 function addUnit(report, unit, config) {
   const commit = unit.commit ?? undefined;
   const liveFiles = unit.files.filter((file) => file.status !== 'D');
   const comments = checkComments(liveFiles, { docCommentsAllow: config.docCommentsAllow });
-  const mayQuoteAttribution = config.attributionAllow.map(globToRegExp);
   const violations = [
     ...comments.violations,
-    ...liveFiles.filter((file) => !mayQuoteAttribution.some((glob) => glob.test(file.path))).flatMap((file) => checkAttribution(file.path, file.added)),
+    ...checkFileAttribution(liveFiles, config.attributionAllow),
     ...checkMarkdown(unit.files, config.markdownAllow),
     ...checkEmptyFiles(unit.files, config.emptyFilesAllow),
     ...checkFileBytes(liveFiles, config.byteOrderMarkAllow),

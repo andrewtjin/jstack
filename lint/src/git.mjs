@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseDiff } from './diff.mjs';
+import { allLines, parseDiff } from './diff.mjs';
 
 const diffOptions = ['--no-color', '--no-ext-diff', '--no-textconv', '-M'];
 
@@ -30,12 +30,6 @@ function diffFiles(root, revisions, readContent) {
   const nameStatus = runGit(root, ['diff', ...diffOptions, '--name-status', '-z', ...revisions]);
   const patch = runGit(root, ['diff', ...diffOptions, '--unified=0', ...revisions]);
   return parseDiff(nameStatus, patch).map((file) => ({ ...file, read: () => readContent(file.path) }));
-}
-
-function allLines(content) {
-  const lines = content.split('\n');
-  if (lines.at(-1) === '') lines.pop();
-  return new Map(lines.map((text, index) => [index + 1, text]));
 }
 
 function untrackedFiles(root) {

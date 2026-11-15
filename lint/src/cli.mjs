@@ -41,8 +41,10 @@ Rules:
                       (Co-Authored-By trailer, Claude-Session trailer, "Generated with" lines).
                       Files that must quote such lines, like tests of this rule, are exempted with
                       { "attributionAllow": ["test/**"] } in .diff-lint.json; commit messages never are.
+                      A file renamed or copied from inside attributionAllow to outside it is checked on every line.
   no-new-markdown     the diff creates a .md, .mdx or .markdown file outside the allowlist:
                       root README.md, CHANGELOG.md, LICENSE.md, and CLAUDE.md, AGENTS.md, SKILL.md anywhere.
+                      A rename creates one unless the old path was a markdown file outside the allowlist too.
                       Extend it in <repo root>/.diff-lint.json: { "markdownAllow": ["docs/**"] }
                       (globs: * within a path segment, ** across segments).
   no-empty-files      the diff creates a zero-byte file, which is what a mistyped shell command leaves behind.

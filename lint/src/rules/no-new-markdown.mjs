@@ -19,15 +19,16 @@ export function globToRegExp(glob) {
   return new RegExp(`^${source}$`);
 }
 
-function createsMarkdown(file) {
+function createsMarkdown(file, allowed) {
   if (!markdownPath.test(file.path)) return false;
   if (file.status === 'A' || file.status === 'C') return true;
-  return file.status === 'R' && !markdownPath.test(file.oldPath);
+  return file.status === 'R' && (!markdownPath.test(file.oldPath) || allowed(file.oldPath));
 }
 
 export function checkMarkdown(files, extraAllow) {
   const allow = [...defaultAllow, ...extraAllow].map(globToRegExp);
+  const allowed = (path) => allow.some((pattern) => pattern.test(path));
   return files
-    .filter((file) => createsMarkdown(file) && !allow.some((pattern) => pattern.test(file.path)))
+    .filter((file) => createsMarkdown(file, allowed) && !allowed(file.path))
     .map((file) => ({ path: file.path, line: 1, rule, message }));
 }

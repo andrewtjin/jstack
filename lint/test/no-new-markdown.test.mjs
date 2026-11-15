@@ -43,6 +43,15 @@ test('copying to a markdown file, or renaming a non-markdown file to one, create
   assert.deepEqual(flaggedPaths(files), ['copy.md', 'notes.md']);
 });
 
+test('renaming an allowed markdown file to a path that is not allowed creates markdown', () => {
+  const files = [
+    { path: 'notes/lessons.md', oldPath: 'notes/CLAUDE.md', status: 'R' },
+    { path: 'other/plan.md', oldPath: 'docs/plan.md', status: 'R' },
+    { path: 'docs/kept.md', oldPath: 'CLAUDE.md', status: 'R' },
+  ];
+  assert.deepEqual(flaggedPaths(files, ['docs/**']), ['notes/lessons.md', 'other/plan.md']);
+});
+
 test('repo globs extend the allowlist', () => {
   assert.deepEqual(flaggedPaths([added('docs/a/b.md'), added('other.md')], ['docs/**']), ['other.md']);
 });
