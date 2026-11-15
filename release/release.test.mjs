@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const releasePath = fileURLToPath(new URL('./release.mjs', import.meta.url));
 const packages = ['lint', 'driver/terminal'];
 const pluginRepository = 'plugins-fork';
-const pluginChecks = ['generate-pstack-harness-trees.mjs', 'check-pstack-links.mjs', 'check-pstack-docs.mjs', 'validate-plugins.mjs'];
+const pluginCheck = 'scripts/check-release.mjs';
 
 const isolatedHome = mkdtempSync(join(tmpdir(), 'release home '));
 writeFileSync(join(isolatedHome, 'gitconfig'), '');
@@ -55,7 +55,7 @@ function makeSource(t) {
   const withPlugins = () => {
     mkdirSync(join(root, pluginRepository), { recursive: true });
     pluginGit('init', '-q', '-b', 'main');
-    for (const script of pluginChecks) write(`${pluginRepository}/scripts/${script}`, '');
+    write(`${pluginRepository}/${pluginCheck}`, '');
     write(`${pluginRepository}/marker.txt`, 'one');
     commitPlugins('first');
   };
@@ -131,8 +131,8 @@ test('release: a failing plugin check stops the release and leaves the live copy
   source.withPlugins();
   assert.equal(source.release().code, 0);
   source.write(`${pluginRepository}/marker.txt`, 'two');
-  source.write(`${pluginRepository}/scripts/check-pstack-links.mjs`, 'process.exit(1);\n');
-  source.commitPlugins('break a link');
+  source.write(`${pluginRepository}/${pluginCheck}`, 'process.exit(1);\n');
+  source.commitPlugins('break a check');
   const released = source.release();
   assert.equal(released.code, 1, released.output);
   assert.equal(marker(source.live, pluginRepository), 'one', 'the live plugins should still be the first release');

@@ -25,12 +25,7 @@ const packageChecks = { lint: [install, 'node --test'], 'driver/terminal': [inst
 
 const pluginRepository = 'plugins-fork';
 
-const pluginChecks = [
-  'node scripts/generate-pstack-harness-trees.mjs --check',
-  'node scripts/check-pstack-links.mjs',
-  'node scripts/check-pstack-docs.mjs',
-  'node scripts/validate-plugins.mjs',
-];
+const pluginChecks = ['node scripts/check-release.mjs'];
 
 function git(...args) {
   const result = spawnSync('git', args, { encoding: 'utf8' });
