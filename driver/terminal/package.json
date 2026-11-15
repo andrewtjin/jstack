@@ -1,0 +1,16 @@
+{
+  "name": "terminal-driver",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "term": "bin/term.mjs"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@xterm/headless": "6.0.0",
+    "node-pty": "1.1.0"
+  }
+}

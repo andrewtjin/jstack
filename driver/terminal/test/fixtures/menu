@@ -1,0 +1,25 @@
+// No file extension, so `node --test` does not collect this fixture as a test file.
+const items =['Apple', 'Banana', 'Cherry', 'Date'];
+let selected = 0;
+
+const at = (row, col, text) => `\x1b[${row};${col}H${text}`;
+
+const draw = () => {
+  let out = '\x1b[2J';
+  for (let i = items.length - 1; i >= 0; i--) out += at(5 + i, 5, `${i === selected ? '>' : ' '} ${items[i]}`);
+  out += at(3, 5, 'Menu');
+  process.stdout.write(out);
+};
+
+process.stdin.setRawMode(true);
+process.stdin.resume();
+process.stdin.on('data', (data) => {
+  for (const key of data.toString().match(/\x1b\[[AB]|\r|\x03/g) ?? []) {
+    if (key === '\x03') process.exit(130);
+    if (key === '\x1b[A') selected = Math.max(0, selected - 1);
+    if (key === '\x1b[B') selected = Math.min(items.length - 1, selected + 1);
+    draw();
+    if (key === '\r') process.stdout.write(at(10, 5, `Selected: ${items[selected]}`));
+  }
+});
+draw();
