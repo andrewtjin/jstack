@@ -132,6 +132,34 @@ test('hooks: a hook this tool did not write is left alone and reported', (t) => 
   assert.ok(existsSync(join(repo.root, '.git', 'hooks', 'commit-msg')), 'the other hook should still be installed');
 });
 
+test('hooks: a foreign hook that ends by exec-ing another tool\'s hook.mjs is neither overwritten nor removed', (t) => {
+  const repo = repoWithBaseCommit(t);
+  const foreignHook = join(repo.root, '.git', 'hooks', 'pre-commit');
+  const foreign = '#!/bin/sh\n./scripts/own-scan.sh || exit 1\nexec node "/opt/other-tool/bin/hook.mjs" pre-commit "$@"\n';
+  writeFileSync(foreignHook, foreign);
+  const installed = install(repo.root);
+  assert.equal(installed.code, 1, installed.output);
+  assert.match(installed.output, /pre-commit: skipped/);
+  assert.equal(readFileSync(foreignHook, 'utf8'), foreign, 'install must leave it untouched');
+  const removed = install('--remove', repo.root);
+  assert.equal(removed.code, 1, removed.output);
+  assert.equal(readFileSync(foreignHook, 'utf8'), foreign, 'remove must leave it untouched');
+});
+
+test('hooks: a hook this tool wrote from another install location is recognised, replaced and removed', (t) => {
+  const repo = repoWithBaseCommit(t);
+  const hook = join(repo.root, '.git', 'hooks', 'pre-commit');
+  writeFileSync(hook, '#!/bin/sh\nexec node "C:/Users/someone/.jstack/lint/bin/hook.mjs" pre-commit "$@"\n');
+  const installed = install(repo.root);
+  assert.equal(installed.code, 0, installed.output);
+  const hookRunnerPath = fileURLToPath(new URL('../bin/hook.mjs', import.meta.url)).replaceAll('\\', '/');
+  assert.equal(readFileSync(hook, 'utf8'), `#!/bin/sh\nexec node "${hookRunnerPath}" pre-commit "$@"\n`);
+  writeFileSync(hook, '#!/bin/sh\nexec node "/home/someone/tools/lint/bin/hook.mjs" pre-commit "$@"\n');
+  const removed = install('--remove', repo.root);
+  assert.equal(removed.code, 0, removed.output);
+  assert.ok(!existsSync(hook), 'the old install must be removed');
+});
+
 test('hooks: remove deletes the installed hooks so commits are unchecked again', (t) => {
   const repo = repoWithHooks(t);
   const removed = install('--remove', repo.root);

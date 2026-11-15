@@ -10,15 +10,19 @@ const usage = [
   'Installs pre-commit and commit-msg hooks that run diff-lint on every commit in each repository.',
   'Linked worktrees share the hooks of their main repository.',
   'A hook this tool did not write is never overwritten or removed; it is reported and the exit code is 1.',
+  'A hook counts as written by this tool only if it is exactly the two lines this tool writes, from any install location.',
   '--remove deletes the hooks this tool installed.',
 ].join('\n');
 
 const hookNames = ['pre-commit', 'commit-msg'];
 const hookRunnerPath = fileURLToPath(new URL('./hook.mjs', import.meta.url)).replaceAll('\\', '/');
-const writtenByThisTool = /^exec node ".*\/bin\/hook\.mjs" /m;
+function hookScript(hookName, runnerPath = hookRunnerPath) {
+  return `#!/bin/sh\nexec node "${runnerPath}" ${hookName} "$@"\n`;
+}
 
-function hookScript(hookName) {
-  return `#!/bin/sh\nexec node "${hookRunnerPath}" ${hookName} "$@"\n`;
+function writtenByThisTool(hookName, content) {
+  const runnerPath = content.match(/^#!\/bin\/sh\nexec node "([^"\n]*\/lint\/bin\/hook\.mjs)" /)?.[1];
+  return runnerPath !== undefined && content === hookScript(hookName, runnerPath);
 }
 
 function hooksDirectory(repo) {
@@ -36,7 +40,7 @@ function applyTo(repo, remove) {
   for (const hookName of hookNames) {
     const path = join(directory, hookName);
     const exists = existsSync(path);
-    if (exists && !writtenByThisTool.test(readFileSync(path, 'utf8'))) {
+    if (exists && !writtenByThisTool(hookName, readFileSync(path, 'utf8'))) {
       skipped += 1;
       console.log(`${repo}: ${hookName}: skipped, an existing hook was not written by this tool`);
     } else if (remove) {
