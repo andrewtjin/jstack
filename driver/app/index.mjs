@@ -102,3 +102,26 @@ export async function waitUntilReady(instance, probe, timeoutMs) {
   }
   return false;
 }
+
+export async function stop(dir) {
+  const instance = readInstance(dir);
+  if (instance === undefined) return { ok: false, wasRunning: false, gone: false, detail: `no instance record at ${instancePath(dir)}` };
+  const { pid, port, label, match } = instance;
+  const wasRunning = isAlive(pid);
+  let killOutput;
+  if (wasRunning) {
+    if (!commandLineOf(pid).includes(match)) {
+      return { ok: false, wasRunning, gone: false, detail: `pid ${pid} is alive but is not this run's ${label} (pid reused?); not killing it` };
+    }
+    if (isWindows) {
+      killOutput = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { encoding: 'utf8' }).stdout.trim();
+    } else {
+      process.kill(-pid, 'SIGTERM');
+    }
+    const deadline = Date.now() + 10_000;
+    while (isAlive(pid) && Date.now() < deadline) await sleep(200);
+    if (isAlive(pid)) return { ok: false, wasRunning, gone: false, killOutput, detail: `pid ${pid} still alive after kill` };
+  }
+  if (listeningPids(port).includes(pid)) return { ok: false, wasRunning, gone: true, killOutput, detail: `port ${port} still held by ${pid}` };
+  return { ok: true, wasRunning, gone: true, killOutput, detail: `pid ${pid} gone, port ${port} free of it` };
+}
