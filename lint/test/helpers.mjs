@@ -18,12 +18,13 @@ export const isolatedGitEnv = {
   GIT_AUTHOR_EMAIL: 'author@example.com',
   GIT_COMMITTER_NAME: 'Test Author',
   GIT_COMMITTER_EMAIL: 'author@example.com',
+  DIFF_LINT_LOG: join(isolatedHome, 'lint.jsonl'),
 };
 
 export function runCli(args, options = {}) {
   const result = spawnSync(process.execPath, [cliPath, ...args], {
     cwd: options.cwd ?? process.cwd(),
-    env: isolatedGitEnv,
+    env: { ...isolatedGitEnv, ...options.env },
     encoding: 'utf8',
   });
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };

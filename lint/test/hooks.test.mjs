@@ -293,3 +293,14 @@ test('pre-push: a push that deletes a ref checks nothing', (t) => {
   assert.equal(deleted.code, 0, deleted.output);
   assert.equal(repo.remoteHead('tainted'), '');
 });
+
+test('hooks: the commit hooks log their runs where DIFF_LINT_LOG points', (t) => {
+  const repo = repoWithHooks(t);
+  const log = join(repo.root, '.git', 'lint.jsonl');
+  repo.write('a.ts', 'export const a = 1;\nexport const b = 2;\n');
+  const git = (...args) => spawnSync('git', args, { cwd: repo.root, env: { ...isolatedGitEnv, DIFF_LINT_LOG: log }, encoding: 'utf8' });
+  git('add', '-A');
+  assert.equal(git('commit', '-m', 'add b').status, 0);
+  const modes = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line).mode);
+  assert.deepEqual(modes, ['staged', 'message-file']);
+});

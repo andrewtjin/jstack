@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeRepo, runCli } from './helpers.mjs';
 
@@ -441,4 +441,47 @@ test('only added lines of a modified markdown file are checked, and it is not ne
   repo.commitAll('base');
   repo.write('notes.md', '# notes\nmore\n');
   assert.equal(repo.run('--worktree').code, 0);
+});
+
+function logged(path) {
+  return readFileSync(path, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+}
+
+test('each run appends one line of counts to the file named by DIFF_LINT_LOG', (t) => {
+  const repo = makeRepo(t);
+  repo.write('a.ts', 'export const a = 1;\n');
+  repo.commitAll('base');
+  const log = join(repo.root, '.git', 'lint.jsonl');
+  repo.write('a.ts', 'export const a = 1; // why\n// one\n// two\nexport const b = 2; // eslint-disable-line\n');
+  assert.equal(runCli(['--worktree', '--repo', repo.root], { env: { DIFF_LINT_LOG: log } }).code, 1);
+  repo.write('a.ts', 'export const a = 1;\n');
+  assert.equal(runCli(['--worktree', '--repo', repo.root], { env: { DIFF_LINT_LOG: log } }).code, 0);
+  const [first, second] = logged(log);
+  assert.equal(logged(log).length, 2);
+  assert.match(first.time, /^\d{4}-\d\d-\d\dT/);
+  assert.equal(first.repo, repo.root);
+  assert.equal(first.mode, 'worktree');
+  assert.deepEqual(first.violations, { 'terse-comments': 2 });
+  assert.equal(first.changedFiles, 1);
+  assert.equal(first.commentsAdded, 1);
+  assert.equal(first.directivesAdded, 1);
+  assert.deepEqual(second.violations, {});
+});
+
+test('a log that cannot be written does not change the verdict', (t) => {
+  const repo = makeRepo(t);
+  repo.write('a.ts', 'export const a = 1;\n');
+  repo.commitAll('base');
+  repo.write('blocker', 'a file where a folder is needed');
+  const result = runCli(['--worktree', '--repo', repo.root], { env: { DIFF_LINT_LOG: join(repo.root, 'blocker', 'lint.jsonl') } });
+  assert.equal(result.code, 0, result.stderr);
+});
+
+test('nothing is logged when DIFF_LINT_LOG is empty', (t) => {
+  const repo = makeRepo(t);
+  repo.write('a.ts', 'export const a = 1;\n');
+  repo.commitAll('base');
+  const result = runCli(['--worktree', '--repo', repo.root, '--json'], { env: { DIFF_LINT_LOG: '' } });
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).violations.length, 0);
 });

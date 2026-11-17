@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { lintMessageFile, lintPush, lintRepository } from './lint.mjs';
 import { formatJson, formatText } from './report.mjs';
 
@@ -75,6 +76,12 @@ Output:
   are counted as "binary (not read as text)" and checked by no rule but no-new-markdown), the
   number of allowed directives the diff added, and the number of allowed comments it added.
 
+Log:
+  when DIFF_LINT_LOG names a file, each run appends one JSON line to it: time, repo, mode, violations per
+  rule, changed files, commits, comments and directives added, and what was not checked. The git hooks
+  set it to ~/.jstack-log/lint.jsonl unless it is already set; set it to an empty value to turn it off.
+  A log that cannot be written never changes the verdict.
+
 Exit codes: 0 clean, 1 violations, 2 usage or internal error.`;
 
 class UsageError extends Error {}
@@ -124,6 +131,28 @@ function lint(options) {
   return lintRepository(options);
 }
 
+function logRun(options, report) {
+  const path = process.env.DIFF_LINT_LOG;
+  if (!path) return;
+  const violations = {};
+  for (const { rule } of report.violations) violations[rule] = (violations[rule] ?? 0) + 1;
+  const entry = {
+    time: new Date().toISOString(),
+    repo: resolve(options.repo),
+    mode: options.messageFile !== null ? 'message-file' : options.mode,
+    violations,
+    changedFiles: report.changedFiles,
+    commits: report.commits,
+    commentsAdded: report.commentsAdded,
+    directivesAdded: report.directivesAdded,
+    notChecked: Object.fromEntries(report.notChecked),
+  };
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    appendFileSync(path, `${JSON.stringify(entry)}\n`);
+  } catch {}
+}
+
 export function run(argv) {
   let options;
   try {
@@ -139,6 +168,7 @@ export function run(argv) {
   }
   try {
     const report = lint(options);
+    logRun(options, report);
     process.stdout.write(`${options.json ? formatJson(report) : formatText(report)}\n`);
     return report.violations.length > 0 ? exitViolations : exitClean;
   } catch (error) {
