@@ -412,6 +412,29 @@ test('a file moved out of attributionAllow is checked on every line, not only th
   assert.deepEqual(violationsOf(repo.run('--range', `${base}..HEAD`).stdout), [`${moved.slice(0, 7)}:src/release-notes.txt:7:no-ai-attribution`]);
 });
 
+test('.diff-lint.json commentsAllow leaves the comments of matching files unchecked and says so', (t) => {
+  const repo = makeRepo(t);
+  repo.write('.diff-lint.json', JSON.stringify({ commentsAllow: ['vendor/**'] }));
+  repo.commitAll('base');
+  const twoCommentLines = '// first line\n// second line\nexport const total = 1;\n';
+  repo.write('vendor/theirs.ts', twoCommentLines);
+  repo.write('src/ours.ts', twoCommentLines);
+  const { code, stdout } = repo.run('--worktree');
+  assert.equal(code, 1);
+  assert.deepEqual(violationsOf(stdout), ['src/ours.ts:1:terse-comments', 'src/ours.ts:2:terse-comments']);
+  assert.match(stdout, /^not checked for comments: .*listed in commentsAllow \(1\)/m);
+});
+
+test('a file moved out of commentsAllow has every comment checked, not only the added ones', (t) => {
+  const repo = makeRepo(t);
+  repo.write('.diff-lint.json', JSON.stringify({ commentsAllow: ['vendor/**'] }));
+  repo.write('vendor/theirs.ts', '// first line\n// second line\nexport const total = 1;\nexport const more = 2;\nexport const most = 3;\n');
+  repo.commitAll('base');
+  mkdirSync(join(repo.root, 'src'));
+  repo.git('mv', 'vendor/theirs.ts', 'src/ours.ts');
+  assert.deepEqual(violationsOf(repo.run('--staged').stdout), ['src/ours.ts:1:terse-comments', 'src/ours.ts:2:terse-comments']);
+});
+
 test('only added lines of a modified markdown file are checked, and it is not new', (t) => {
   const repo = makeRepo(t);
   repo.write('notes.md', '# notes\n');

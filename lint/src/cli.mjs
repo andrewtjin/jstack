@@ -49,6 +49,9 @@ Rules:
                       - a doc comment (/** */, docstring, bare string statement) in a file matching
                         docCommentsAllow in .diff-lint.json: { "docCommentsAllow": ["src/public/**"] }.
                       Only added lines fail; an old comment still counts as a neighbour.
+                      Files whose comments are not this repository's to edit, like vendored code, are skipped
+                      with { "commentsAllow": ["vendor/**"] } and counted in the not-checked line.
+                      A file renamed or copied from inside commentsAllow to outside it is checked on every line.
   no-ai-attribution   an added line in any text file, or a commit message, credits a code-generation tool
                       (Co-Authored-By trailer, Claude-Session trailer, "Generated with" lines).
                       Files that must quote such lines, like tests of this rule, are exempted with

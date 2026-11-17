@@ -9,11 +9,13 @@ import { checkFileBytes, checkMessageBytes } from './rules/no-stray-bytes.mjs';
 
 const configName = '.diff-lint.json';
 
-const allowKeys = ['markdownAllow', 'docCommentsAllow', 'attributionAllow', 'emptyFilesAllow', 'byteOrderMarkAllow'];
+const allowKeys = ['markdownAllow', 'docCommentsAllow', 'commentsAllow', 'attributionAllow', 'emptyFilesAllow', 'byteOrderMarkAllow'];
 
 const configChangedWarning = `${configName} is changed by this diff; its ${allowKeys.join(', ')} entries take effect immediately, so review them.`;
 
 const binaryLabel = 'binary (not read as text)';
+
+const commentsAllowLabel = 'listed in commentsAllow';
 
 const scissorsLine = /^# -+ >8 -+$/;
 
@@ -61,10 +63,20 @@ function checkFileAttribution(files, attributionAllow) {
     .flatMap((file) => checkAttribution(file.path, file.oldPath !== undefined && mayQuote(file.oldPath) ? allLines(file.read()) : file.added));
 }
 
+function checkFileComments(files, { commentsAllow, docCommentsAllow }) {
+  const allow = commentsAllow.map(globToRegExp);
+  const notOurs = (path) => allow.some((glob) => glob.test(path));
+  const ours = files.filter((file) => !notOurs(file.path));
+  const leftTheAllowlist = (file) => file.oldPath !== undefined && notOurs(file.oldPath);
+  const comments = checkComments(ours.map((file) => (leftTheAllowlist(file) ? { ...file, added: allLines(file.read()) } : file)), { docCommentsAllow });
+  if (ours.length < files.length) comments.notChecked.set(commentsAllowLabel, files.length - ours.length);
+  return comments;
+}
+
 const noComments = { violations: [], notChecked: new Map(), directives: 0, commentsAdded: 0 };
 
 function checkAllRules(unit, config, textFiles) {
-  const comments = checkComments(textFiles, { docCommentsAllow: config.docCommentsAllow });
+  const comments = checkFileComments(textFiles, config);
   const violations = [
     ...comments.violations,
     ...checkFileAttribution(textFiles, config.attributionAllow),
