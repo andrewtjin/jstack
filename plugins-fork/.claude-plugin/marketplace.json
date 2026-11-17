@@ -1,0 +1,14 @@
+{
+  "name": "jstack-plugins",
+  "description": "jstack: a fork of pstack pinned to Claude models, with outward actions left to the user.",
+  "owner": {
+    "name": "andrewtjin"
+  },
+  "plugins": [
+    {
+      "name": "jstack",
+      "source": "./harness/pstack/claude-code",
+      "description": "if you want to go fast, go deep first. pstack helps you write less, but higher quality code. rigorous agent workflows you can parallelize with confidence."
+    }
+  ]
+}
