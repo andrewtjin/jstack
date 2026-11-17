@@ -1,6 +1,11 @@
 {
-  "markdownAllow": ["tasks/**", "deprecated/**"],
-  "attributionAllow": ["lint/test/**", "deprecated/**", "reports/lesson-mining.html"],
+  "markdownAllow": ["plugins-fork/**"],
+  "commentsAllow": [
+    "plugins-fork/**/watch-pr/*.ts",
+    "plugins-fork/scripts/check-pstack-docs.mjs",
+    "plugins-fork/scripts/generate-pstack-harness-trees.mjs"
+  ],
+  "attributionAllow": ["lint/test/**"],
   "emptyFilesAllow": ["lint/test/fixtures/**"],
   "byteOrderMarkAllow": ["lint/test/fixtures/**"]
 }
