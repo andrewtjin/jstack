@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const releasePath = fileURLToPath(new URL('./release.mjs', import.meta.url));
 const packages = ['lint', 'driver/terminal', 'driver/app'];
-const pluginRepository = 'plugins-fork';
+const pluginFolder = 'plugins-fork';
 const pluginCheck = 'scripts/check-release.mjs';
 
 const isolatedHome = mkdtempSync(join(tmpdir(), 'release home '));
@@ -68,20 +68,9 @@ function makeSource(t) {
     const result = spawnSync(process.execPath, [releasePath, '--source', root, '--to', live], { env: { ...gitEnv, ...extraEnvironment }, encoding: 'utf8' });
     return { code: result.status, output: result.stdout + result.stderr };
   };
-  const pluginGit = (...args) => git('-C', pluginRepository, ...args);
-  const withPlugins = () => {
-    mkdirSync(join(root, pluginRepository), { recursive: true });
-    pluginGit('init', '-q', '-b', 'main');
-    write(`${pluginRepository}/${pluginCheck}`, '');
-    write(`${pluginRepository}/marker.txt`, 'one');
-    commitPlugins('first');
-  };
-  const commitPlugins = (message) => {
-    pluginGit('add', '-A');
-    pluginGit('commit', '-q', '-m', message);
-  };
   git('init', '-q', '-b', 'main');
-  write('.gitignore', `${pluginRepository}/\n`);
+  write(`${pluginFolder}/${pluginCheck}`, '');
+  write(`${pluginFolder}/marker.txt`, 'one');
   for (const name of packages) {
     const manifest = { name: name.replace('/', '-'), version: '0.0.0', private: true, type: 'module' };
     write(`${name}/package.json`, JSON.stringify(manifest));
@@ -90,7 +79,7 @@ function makeSource(t) {
     write(`${name}/marker.txt`, 'one');
   }
   commit('first');
-  return { live, git, write, remove, commit, release, withPlugins, commitPlugins };
+  return { live, git, write, remove, commit, release };
 }
 
 function marker(directory, name = 'lint') {
@@ -101,7 +90,7 @@ test('release: the committed tree becomes the live copy', (t) => {
   const source = makeSource(t);
   const released = source.release();
   assert.equal(released.code, 0, released.output);
-  for (const name of packages) assert.equal(marker(source.live, name), 'one');
+  for (const name of [...packages, pluginFolder]) assert.equal(marker(source.live, name), 'one');
 });
 
 test('release: uncommitted changes in a package are refused, not silently left out', (t) => {
@@ -125,18 +114,9 @@ test('release: a failing test stops the release and leaves the live copy untouch
   assert.ok(!existsSync(`${source.live}.next`), 'the rejected candidate should be removed');
 });
 
-test('release: the plugin repository beside the packages is released from its own committed HEAD', (t) => {
+test('release: uncommitted changes in the plugin folder are refused', (t) => {
   const source = makeSource(t);
-  source.withPlugins();
-  const released = source.release();
-  assert.equal(released.code, 0, released.output);
-  assert.equal(marker(source.live, pluginRepository), 'one');
-});
-
-test('release: uncommitted changes in the plugin repository are refused', (t) => {
-  const source = makeSource(t);
-  source.withPlugins();
-  source.write(`${pluginRepository}/marker.txt`, 'two');
+  source.write(`${pluginFolder}/marker.txt`, 'two');
   const released = source.release();
   assert.equal(released.code, 1, released.output);
   assert.match(released.output, /uncommitted/);
@@ -145,14 +125,22 @@ test('release: uncommitted changes in the plugin repository are refused', (t) =>
 
 test('release: a failing plugin check stops the release and leaves the live copy untouched', (t) => {
   const source = makeSource(t);
-  source.withPlugins();
   assert.equal(source.release().code, 0);
-  source.write(`${pluginRepository}/marker.txt`, 'two');
-  source.write(`${pluginRepository}/${pluginCheck}`, 'process.exit(1);\n');
-  source.commitPlugins('break a check');
+  source.write(`${pluginFolder}/marker.txt`, 'two');
+  source.write(`${pluginFolder}/${pluginCheck}`, 'process.exit(1);\n');
+  source.commit('break a check');
   const released = source.release();
   assert.equal(released.code, 1, released.output);
-  assert.equal(marker(source.live, pluginRepository), 'one', 'the live plugins should still be the first release');
+  assert.equal(marker(source.live, pluginFolder), 'one', 'the live plugin should still be the first release');
+});
+
+test('release: a tree without the plugin check is refused', (t) => {
+  const source = makeSource(t);
+  source.remove(`${pluginFolder}/${pluginCheck}`);
+  source.commit('drop the plugin check');
+  const released = source.release();
+  assert.equal(released.code, 1, released.output);
+  assert.ok(!existsSync(source.live), 'nothing should have been released');
 });
 
 test('release: a package without its manifest is refused before npm can install into a parent folder', (t) => {
