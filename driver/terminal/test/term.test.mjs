@@ -151,11 +151,23 @@ test('usage errors exit 2', () => {
   assert.equal(term('start', 'bad/name', '--', node).status, 2);
 });
 
-test('a missing program fails start and leaves no session', { skip: process.platform !== 'win32' }, () => {
+test('a missing program fails start and leaves no session', () => {
   const r = term('start', 'nocmd', '--', 'definitely-not-a-program-xyz');
   assert.equal(r.status, 2);
   assert.match(r.stderr, /cannot start definitely-not-a-program-xyz/);
   assert.equal(term('screen', 'nocmd').status, 2);
+});
+
+test('start finds a program on PATH by its name alone', () => {
+  const inheritedPath = process.env.PATH;
+  process.env.PATH = [path.dirname(node), inheritedPath].join(path.delimiter);
+  try {
+    ok('start', 'named', '--', path.basename(node), '-i');
+  } finally {
+    process.env.PATH = inheritedPath;
+  }
+  ok('wait', 'named', '--text', '>');
+  ok('stop', 'named');
 });
 
 test('help exits 0 and lists every command', () => {
