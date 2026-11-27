@@ -23,6 +23,12 @@ function workflow(script) {
   return hook('Workflow', { script });
 }
 
+function assertBlocked(script, message) {
+  const { code, stderr } = workflow(script);
+  assert.equal(code, 2, script);
+  assert.match(stderr, message, script);
+}
+
 function scriptFolder(t, files) {
   const folder = mkdtempSync(join(tmpdir(), 'agent model '));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
@@ -34,31 +40,41 @@ const modelled = `export const meta = { name: 'review', description: 'x', phases
 const found = await pipeline(
   ['a', 'b'],
   (item) => agent(\`look at \${item}; an agent() without a model is the fault\`, { label: item, phase: 'Find', model: 'sonnet', schema: { type: 'object' } }),
-  (result) => parallel([() => agent('verify', { "model": "opus" })]),
+  (result) => parallel([() => agent('verify', { "model": "claude-opus-5-5" })]),
 )
 return { found, agent: found.agent }
 `;
 
 test('an Agent call that names its model passes', () => {
-  assert.deepEqual(hook('Agent', { description: 'd', prompt: 'p', model: 'haiku' }), allowed);
+  for (const model of ['haiku', 'sonnet', 'opus', 'fable', 'claude-opus-5-5', 'opus[1m]']) assert.deepEqual(hook('Agent', { description: 'd', prompt: 'p', model }), allowed, model);
   assert.deepEqual(hook('Task', { description: 'd', prompt: 'p', model: 'sonnet' }), allowed);
 });
 
 test('an Agent call without a model is blocked and told what to add', () => {
-  for (const input of [{ description: 'd', prompt: 'p' }, { prompt: 'p', model: '' }, { prompt: 'p', model: ' ' }, { prompt: 'p', model: null }]) {
+  for (const input of [{ description: 'd', prompt: 'p' }, { prompt: 'p', model: '' }, { prompt: 'p', model: ' ' }, { prompt: 'p', model: null }, undefined]) {
     const { code, stderr } = hook('Agent', input);
     assert.equal(code, 2);
     assert.match(stderr, /Agent blocked/);
     assert.match(stderr, /sets no model/);
-    assert.match(stderr, /'haiku', 'sonnet' or 'opus'/);
+    assert.match(stderr, /add model: 'haiku', 'sonnet' or 'opus'/);
   }
   assert.equal(hook('Task', { prompt: 'p' }).code, 2);
 });
 
-test('a fork is blocked even with a model, because it ignores it', () => {
+test('a model value that names no model is blocked', () => {
+  for (const model of ['inherit', 'default', 'Opus', 'sonet']) {
+    const { code, stderr } = hook('Agent', { prompt: 'p', model });
+    assert.equal(code, 2, model);
+    assert.match(stderr, new RegExp(`'${model}' is not a model name`));
+  }
+  assertBlocked("await agent('p', { model: 'inherit' })", /'inherit' is not a model name/);
+});
+
+test('a fork is blocked even with a model, and is not told to set one', () => {
   const { code, stderr } = hook('Agent', { prompt: 'p', subagent_type: 'fork', model: 'haiku' });
   assert.equal(code, 2);
   assert.match(stderr, /fork always runs on the caller's model/);
+  assert.doesNotMatch(stderr, /add model/);
 });
 
 test('other tools pass untouched', () => {
@@ -72,29 +88,32 @@ test('a workflow whose every agent() names a literal model passes', () => {
   assert.deepEqual(workflow("log('nothing to start')\nreturn 1"), allowed);
 });
 
-test('an agent() without options or without a model is blocked with its line', () => {
-  const bare = workflow("const a = 1\nconst r = await agent('find bugs')\n");
-  assert.equal(bare.code, 2);
-  assert.match(bare.stderr, /Workflow blocked/);
-  assert.match(bare.stderr, /line 2: agent\(\) has no options/);
-  const unmodelled = workflow("await agent('find bugs', { label: 'x', schema: {} })");
-  assert.equal(unmodelled.code, 2);
-  assert.match(unmodelled.stderr, /line 1: agent\(\) sets no model/);
+test('an agent() without options or without a model is blocked with its place', () => {
+  assertBlocked("const a = 1\nconst r = await agent('find bugs')\n", /Workflow blocked[^]*line 2, column 17: agent\(\) has no options/);
+  assertBlocked("await agent('find bugs', { label: 'x', schema: {} })", /line 1, column 7: agent\(\) sets no model/);
+  for (const options of ["{ models: 'opus' }", "{ modelName: 'opus' }", "{ ['model']: 'opus' }"]) assertBlocked(`await agent('p', ${options})`, /sets no model/);
 });
 
-test('every unmodelled agent() is listed, not only the first', () => {
-  const { stderr } = workflow("await agent('a')\nawait agent('b', { model: 'opus' })\nawait agent('c', { label: 'c' })\n");
-  assert.match(stderr, /line 1: /);
-  assert.doesNotMatch(stderr, /line 2: /);
-  assert.match(stderr, /line 3: /);
+test('every unmodelled agent() is listed with its own place', () => {
+  const lines = workflow("await agent('a')\nawait agent('b', { model: 'opus' })\nawait agent('c', { label: 'c' })\n").stderr;
+  assert.match(lines, /line 1, /);
+  assert.doesNotMatch(lines, /line 2, /);
+  assert.match(lines, /line 3, /);
+  const script = "await agent('a', { model: 'opus' }); await agent('b', { label: 'b' }); await agent('c', { model: 'haiku' })";
+  const columns = [...workflow(script).stderr.matchAll(/line 1, column (\d+): /g)].map((match) => Number(match[1]));
+  assert.deepEqual(columns, [script.indexOf("agent('b'") + 1]);
 });
 
-test('a model that is not a string literal is blocked', () => {
-  for (const options of ['{ model: tier }', '{ model }', '{ model: item.model }', '{ model: `${tier}` }', "{ model: '' }", '{ model: undefined }', "{ model: fast ? 'haiku' : tier }", "{ ['model']: 'opus' }"]) {
-    const { code, stderr } = workflow(`await agent('p', ${options})`);
-    assert.equal(code, 2, options);
-    assert.match(stderr, /line 1: /, options);
-  }
+test('a long list of problems is cut short', () => {
+  const { stderr } = workflow("await agent('p')\n".repeat(25));
+  assert.equal(stderr.match(/line \d+, /g).length, 20);
+  assert.match(stderr, /and 5 more/);
+});
+
+test('a model that is not fixed in the call is blocked and told what passes', () => {
+  const options = ['{ model: tier }', '{ model }', '{ model: item.model }', '{ model: `${tier}` }', '{ model: undefined }', "{ model: fast ? 'haiku' : tier }", "{ model: 'opus', model: args.tier }", '{ model: pick() }', '{ model: TIERS[i] }', "{ model: args.tier || 'haiku' }", "{ model() { return 'opus' } }"];
+  for (const written of options) assertBlocked(`await agent('p', ${written})`, /line 1, column 7: the model is not fixed; .*a choice between those/);
+  assertBlocked("await agent('p', { model: '' })", /'' is not a model name/);
 });
 
 test('a choice between literal models passes', () => {
@@ -102,52 +121,66 @@ test('a choice between literal models passes', () => {
   assert.deepEqual(workflow("await agent('p', { model: `haiku` })"), allowed);
 });
 
-test('a const set to a literal model counts as fixed', () => {
+test('a top-level const set to a model name counts as fixed', () => {
   assert.deepEqual(workflow("const OPUS = 'claude-opus-5-5'\nexport const FAST = 'haiku'\nawait agent('p', { model: OPUS })\nawait agent('q', { model: hard ? OPUS : FAST })"), allowed);
+  assert.deepEqual(workflow("const model = 'opus'\nawait agent('p', { label: 'x', model })"), allowed);
 });
 
-test('a name that is not one const set to a literal is blocked', () => {
+test('a name that is not a top-level const set to a model name is blocked', () => {
   const scripts = [
     "let TIER = 'opus'\nawait agent('p', { model: TIER })",
     "const TIER = args.model\nawait agent('p', { model: TIER })",
     "const OPUS = 'opus'\nconst TIER = OPUS\nawait agent('p', { model: TIER })",
+    "const TIER = ''\nawait agent('p', { model: TIER })",
+    "const TIER = 'inherit'\nawait agent('p', { model: TIER })",
+    "{ const TIER = 'opus' }\nawait agent('p', { model: TIER })",
+    "if (true) { const args = 'opus' }\nawait agent('p', { model: args })",
+    "{ const undefined = 'opus' }\nawait agent('p', { model: undefined })",
+  ];
+  for (const script of scripts) assertBlocked(script, /the model is not fixed/);
+});
+
+test('a const whose name is declared again is blocked and told why', () => {
+  const scripts = [
     "const TIER = 'opus'\nconst run = (TIER) => agent('p', { model: TIER })\nawait run(undefined)",
     "const TIER = 'opus'\nfor (const { TIER } of rows) await agent('p', { model: TIER })",
-    "const TIER = ''\nawait agent('p', { model: TIER })",
+    "const TIER = 'opus'\nfunction f() { function TIER() {}\n return agent('p', { model: TIER }) }",
+    "const TIER = 'opus'\nawait (async function TIER() { return agent('p', { model: TIER }) })()",
+    "const TIER = 'opus'\n{ class TIER {}\n await agent('p', { model: TIER }) }",
   ];
-  for (const script of scripts) {
-    const { code, stderr } = workflow(script);
-    assert.equal(code, 2, script);
-    assert.match(stderr, /neither a string literal nor a const set to one/, script);
-  }
+  for (const script of scripts) assertBlocked(script, /TIER is declared more than once/);
 });
 
 test('options that are not written out in the call are blocked', () => {
-  for (const call of ["agent('p', options)", "agent('p', ...rest)", "agent(...all)", "agent('p', withModel({ label: 'x' }))"]) {
-    assert.equal(workflow(`await ${call}`).code, 2, call);
+  for (const call of ["agent('p', options)", "agent('p', ...rest)", "agent(...all)", "agent('p', withModel({ label: 'x' }))"]) assertBlocked(`await ${call}`, /agent\(\)/);
+  assertBlocked("const A = (p, opts) => agent('G ' + p, opts)\nawait A('x', { model: 'opus' })", /not written out in the call.*pass an object literal/);
+});
+
+test('nothing after the model may replace it', () => {
+  assert.deepEqual(workflow("await agent('p', { ...options, ['label']: 'x', model: 'sonnet' })"), allowed);
+  for (const options of ["{ model: 'sonnet', ...options }", "{ model: 'opus', label: 'x', ...args.opts }", "{ model: 'opus', ['model']: undefined }", "{ model: 'opus', ['mod' + 'el']: undefined }"]) {
+    assertBlocked(`await agent('p', ${options})`, /put model last/);
   }
 });
 
-test('a spread can come before the model but not after it', () => {
-  assert.deepEqual(workflow("await agent('p', { ...options, model: 'sonnet' })"), allowed);
-  const { code, stderr } = workflow("await agent('p', { model: 'sonnet', ...options })");
-  assert.equal(code, 2);
-  assert.match(stderr, /put model last/);
+test('agent or workflow handed on as a value is blocked', () => {
+  for (const script of ['await parallel(items.map(agent))', 'const run = agent\nawait run("p")', 'await agent.call(null, "p")', 'const tools = { agent }', '(agent)("p")']) {
+    assertBlocked(script, /agent is handed on instead of called.*call agent\(\) directly/);
+  }
+  for (const script of ["await pipeline(['child'], workflow)", "const run = workflow\nawait run('child')", "await workflow.call(null, 'child')"]) {
+    assertBlocked(script, /workflow is handed on instead of called/);
+  }
 });
 
-test('agent handed on as a value is blocked; a property called agent is not', () => {
-  for (const script of ['await parallel(items.map(agent))', 'const run = agent\nawait run("p")', 'await agent.call(null, "p")', 'const tools = { agent }']) {
-    const { code, stderr } = workflow(script);
-    assert.equal(code, 2, script);
-    assert.match(stderr, /call agent\(\) directly/, script);
-  }
-  assert.deepEqual(workflow("const row = { agent: 'x' }\nlog(row.agent)\nconst { agent: who } = row\n// agent('p')\nlog('agent(p)')"), allowed);
+test('other things called agent are left alone', () => {
+  assert.deepEqual(workflow("const row = { agent: 'x', workflow: 1 }\nlog(row.agent, row.workflow)\nconst { agent: who } = row\n// agent('p')\nlog('agent(p)', /agent\\(/)"), allowed);
+  assert.deepEqual(workflow("for (const agent of [{ role: 'a' }]) log(agent.role)"), allowed);
+  assert.deepEqual(workflow('agent: for (;;) { break agent }'), allowed);
 });
 
 test('a child workflow is blocked, since its script is not read', () => {
-  const { code, stderr } = workflow("await workflow('saved-review', { target: 'x' })");
-  assert.equal(code, 2);
-  assert.match(stderr, /line 1: workflow\(\) starts agents/);
+  assertBlocked("await workflow('saved-review', { target: 'x' })", /line 1, column 7: workflow\(\) starts agents/);
+  assertBlocked("await workflow({ scriptPath: 'child.js' })", /workflow\(\) starts agents/);
 });
 
 test('a script file is read and judged like an inline script', (t) => {
@@ -156,7 +189,7 @@ test('a script file is read and judged like an inline script', (t) => {
   assert.deepEqual(hook('Workflow', { scriptPath: 'good.js', resumeFromRunId: 'wf_abc123' }, folder), allowed);
   const bad = hook('Workflow', { scriptPath: 'bad.js' }, folder);
   assert.equal(bad.code, 2);
-  assert.match(bad.stderr, /line 1: agent\(\) has no options/);
+  assert.match(bad.stderr, /line 1, column 7: agent\(\) has no options/);
 });
 
 test('the script file wins over an inline script, as it does in the tool', (t) => {
@@ -164,20 +197,22 @@ test('the script file wins over an inline script, as it does in the tool', (t) =
   assert.equal(hook('Workflow', { scriptPath: join(folder, 'bad.js'), script: modelled }).code, 2);
 });
 
-test('a workflow that cannot be read is blocked', (t) => {
+test('a workflow that cannot be read is blocked and not told to set a model', (t) => {
   const folder = scriptFolder(t, {});
   const missing = hook('Workflow', { scriptPath: join(folder, 'gone.js') });
   assert.equal(missing.code, 2);
   assert.match(missing.stderr, /gone\.js cannot be read \(ENOENT\)/);
+  assert.match(hook('Workflow', { scriptPath: folder }).stderr, /cannot be read \(EISDIR\)/);
   const named = hook('Workflow', { name: 'saved-review', script: modelled });
   assert.equal(named.code, 2);
-  assert.match(named.stderr, /run by name cannot be read/);
+  assert.match(named.stderr, /run by name cannot be read.*scriptPath/);
+  assert.doesNotMatch(named.stderr, /'haiku'/);
   assert.match(hook('Workflow', {}).stderr, /no script to check/);
-  assert.equal(hook('Workflow', undefined).code, 2);
+  assert.match(hook('Workflow', undefined).stderr, /no script to check/);
 });
 
 test('input the hook cannot read blocks as a tooling fault', () => {
-  for (const input of ['', 'not json', 'null']) {
+  for (const input of ['', 'not json', 'null', '{}', '[]', '42', '{"tool_name":7}']) {
     const { code, stderr } = hookOnInput(input);
     assert.equal(code, 2, input);
     assert.match(stderr, /tooling fault/, input);
