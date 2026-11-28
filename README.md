@@ -2,7 +2,7 @@
 
 An engineering stack built around verification: a diff linter with git hooks, drivers that run the real program, and a plugin for Claude Code.
 
-The plugin is a fork of pstack, written by Lauren Tan and published in Cursor's plugin repository, <https://github.com/cursor/plugins>, under the MIT License. `plugins-fork/README.md` names the upstream commit and lists what the fork changes.
+Much inspiration from pstack, by Lauren Tan.
 
 ## Layout
 
