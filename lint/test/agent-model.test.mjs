@@ -8,19 +8,30 @@ import { fileURLToPath } from 'node:url';
 
 const hookPath = fileURLToPath(new URL('../bin/agent-model-hook.mjs', import.meta.url));
 
-function hookOnInput(input) {
-  const run = spawnSync(process.execPath, [hookPath], { input, encoding: 'utf8' });
-  return { code: run.status, stderr: run.stderr };
+const noTiers = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^ANTHROPIC_DEFAULT_\w+_MODEL$/.test(name)));
+
+const tiers = { ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-5', ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-5-5' };
+
+function hookOnInput(input, env = {}) {
+  const run = spawnSync(process.execPath, [hookPath], { input, encoding: 'utf8', env: { ...noTiers, ...env } });
+  return { code: run.status, stderr: run.stderr, stdout: run.stdout };
 }
 
-function hook(tool_name, tool_input, cwd = process.cwd()) {
-  return hookOnInput(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name, tool_input, cwd }));
+function hook(tool_name, tool_input, cwd = process.cwd(), env = {}) {
+  return hookOnInput(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name, tool_input, cwd }), env);
 }
 
-const allowed = { code: 0, stderr: '' };
+const allowed = { code: 0, stderr: '', stdout: '' };
 
-function workflow(script) {
-  return hook('Workflow', { script });
+function workflow(script, env = {}) {
+  return hook('Workflow', { script }, process.cwd(), env);
+}
+
+function assertAsks(run, reason) {
+  assert.deepEqual([run.code, run.stderr], [0, '']);
+  const { hookEventName, permissionDecision, permissionDecisionReason } = JSON.parse(run.stdout).hookSpecificOutput;
+  assert.deepEqual([hookEventName, permissionDecision], ['PreToolUse', 'ask']);
+  assert.match(permissionDecisionReason, reason);
 }
 
 function assertBlocked(script, message) {
@@ -46,7 +57,7 @@ return { found, agent: found.agent }
 `;
 
 test('an Agent call that names its model passes', () => {
-  for (const model of ['haiku', 'sonnet', 'opus', 'fable', 'claude-opus-5-5', 'opus[1m]']) assert.deepEqual(hook('Agent', { description: 'd', prompt: 'p', model }), allowed, model);
+  for (const model of ['haiku', 'sonnet', 'opus', 'claude-opus-5-5', 'opus[1m]']) assert.deepEqual(hook('Agent', { description: 'd', prompt: 'p', model }), allowed, model);
   assert.deepEqual(hook('Task', { description: 'd', prompt: 'p', model: 'sonnet' }), allowed);
 });
 
@@ -75,6 +86,37 @@ test('a fork is blocked even with a model, and is not told to set one', () => {
   assert.equal(code, 2);
   assert.match(stderr, /fork always runs on the caller's model/);
   assert.doesNotMatch(stderr, /add model/);
+});
+
+test('an agent on fable is not blocked but put to the user, since each fable run needs its own go', () => {
+  for (const model of ['fable', 'fable[1m]', 'claude-fable-5-2']) assertAsks(hook('Agent', { prompt: 'p', model }), /Agent would start an agent on fable.*usage cap.*your go for this run/);
+  assertAsks(workflow("await agent('a', { model: 'sonnet' })\nawait agent('b', { model: 'fable' })"), /Workflow would start an agent on fable \(line 2, column 7\)/);
+  assertAsks(workflow("await agent('p', { model: hard ? 'fable' : 'sonnet' })"), /line 1, column 7/);
+  assertAsks(workflow("const TOP = 'claude-fable-5-2'\nawait agent('p', { model: TOP })"), /line 2, column 7/);
+});
+
+test('a fault in the call blocks before fable is asked about', () => {
+  const { code, stdout, stderr } = workflow("await agent('a')\nawait agent('b', { model: 'fable' })");
+  assert.deepEqual([code, stdout], [2, '']);
+  assert.match(stderr, /line 1, column 7: agent\(\) has no options/);
+  assert.equal(hook('Agent', { prompt: 'p', subagent_type: 'fork', model: 'fable' }).code, 2);
+});
+
+test("a full id that is not the tier's model on this machine is blocked and told to name the tier", () => {
+  const told = /'claude-opus-4-8' is not the opus this machine runs \(claude-opus-5-5\); write model: 'opus'/;
+  const agent = hook('Agent', { prompt: 'p', model: 'claude-opus-4-8' }, process.cwd(), tiers);
+  assert.equal(agent.code, 2);
+  assert.match(agent.stderr, told);
+  for (const script of ["await agent('p', { model: 'claude-opus-4-8' })", "const OLD = 'claude-opus-4-8'\nawait agent('p', { model: OLD })", "await agent('p', { model: hard ? 'opus' : 'claude-opus-4-8[1m]' })"]) {
+    const run = workflow(script, tiers);
+    assert.equal(run.code, 2, script);
+    assert.match(run.stderr, /is not the opus this machine runs/, script);
+  }
+});
+
+test("the tier's own id passes, and so does any id for a tier this machine does not set", () => {
+  for (const model of ['claude-opus-5-5', 'claude-opus-5-5[1m]', 'claude-sonnet-5-5', 'claude-haiku-4-5', 'opus']) assert.deepEqual(hook('Agent', { prompt: 'p', model }, process.cwd(), tiers), allowed, model);
+  assert.deepEqual(hook('Agent', { prompt: 'p', model: 'claude-opus-4-8' }), allowed);
 });
 
 test('other tools pass untouched', () => {
