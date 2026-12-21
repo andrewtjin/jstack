@@ -69,6 +69,7 @@ Rules:
   no-stray-bytes      an added first line of a file starts with a byte-order mark (PowerShell sources are
                       exempt; add others with { "byteOrderMarkAllow": ["data/**"] }), or a commit message
                       starts with one or holds a control character other than tab, newline or carriage return.
+  no-em-dash          a commit message holds an em dash. Files are not checked, since a quoted source may hold one.
 
 Output:
   one line per violation: path:line: rule-id: message   (range and pre-push prefix the commit: sha:path)

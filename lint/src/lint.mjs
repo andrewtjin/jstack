@@ -6,6 +6,7 @@ import { checkAttribution } from './rules/no-ai-attribution.mjs';
 import { checkMarkdown, globToRegExp } from './rules/no-new-markdown.mjs';
 import { checkEmptyFiles } from './rules/no-empty-files.mjs';
 import { checkFileBytes, checkMessageBytes } from './rules/no-stray-bytes.mjs';
+import { checkEmDash } from './rules/no-em-dash.mjs';
 
 const configName = '.diff-lint.json';
 
@@ -48,7 +49,7 @@ function messageLines(message, { cutAtScissors }) {
 
 function checkMessage(path, message, options) {
   const lines = messageLines(message, options);
-  return [...checkAttribution(path, lines), ...checkMessageBytes(path, lines)];
+  return [...checkAttribution(path, lines), ...checkMessageBytes(path, lines), ...checkEmDash(path, lines)];
 }
 
 function emptyReport() {

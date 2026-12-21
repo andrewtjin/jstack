@@ -1,0 +1,5 @@
+style: apply prettier to the folder-bound account files
+
+Formatting only; no behavior change. Brings the settings knob, the
+slot-engine tests, and the auto-switch candidate-restriction tests into
+line with prettier so the format gate passes.

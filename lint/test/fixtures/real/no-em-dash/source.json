@@ -1,0 +1,11 @@
+{
+  "synthetic": false,
+  "repo": "claude-control",
+  "commit": "7439621ddbbc319c5d808c827f6046163a9be575",
+  "path": "commit message",
+  "lines": "3",
+  "correction": "the same message with a semicolon in place of the em dash",
+  "expected": [
+    "COMMIT_MSG:3:no-em-dash"
+  ]
+}
