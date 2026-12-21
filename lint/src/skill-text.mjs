@@ -61,7 +61,7 @@ function problemsOf(before, after) {
   return problems;
 }
 
-export function blockedSkillEdit(toolName, toolInput, cwd) {
+export function skillEditVerdict(toolName, toolInput, cwd) {
   const input = typeof toolInput === 'object' && toolInput !== null ? toolInput : {};
   if (toolName !== 'Write' && toolName !== 'Edit') return null;
   if (typeof input.file_path !== 'string' || !skillFile.test(input.file_path)) return null;
@@ -70,5 +70,5 @@ export function blockedSkillEdit(toolName, toolInput, cwd) {
   if (after === null) return null;
   const problems = problemsOf(before, after);
   if (problems.length === 0) return null;
-  return [`skill-text: ${toolName} blocked. This change to ${input.file_path} breaks the rules for skill text:`, ...problems.map((problem) => `  ${problem}`)].join('\n');
+  return { block: [`skill-text: ${toolName} blocked. This change to ${input.file_path} breaks the rules for skill text:`, ...problems.map((problem) => `  ${problem}`)].join('\n') };
 }

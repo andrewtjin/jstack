@@ -38,11 +38,11 @@ const checksByTool = new Map([
   ['Workflow', workflowProblems],
 ]);
 
-export async function blockedDispatch(toolName, toolInput, cwd) {
+export async function dispatchVerdict(toolName, toolInput, cwd) {
   const input = typeof toolInput === 'object' && toolInput !== null ? toolInput : {};
   const problems = (await checksByTool.get(toolName)?.(input, cwd)) ?? [];
   if (problems.length === 0) return null;
   const listed = problems.slice(0, mostProblemsListed).map((problem) => `  ${problem}`);
   const unlisted = problems.length > listed.length ? [`  and ${problems.length - listed.length} more`] : [];
-  return [`agent-model: ${toolName} blocked. Every agent needs a fixed model, written in the call:`, ...listed, ...unlisted].join('\n');
+  return { block: [`agent-model: ${toolName} blocked. Every agent needs a fixed model, written in the call:`, ...listed, ...unlisted].join('\n') };
 }
