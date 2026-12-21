@@ -13,22 +13,30 @@ const date = /(?<![\w/.])(?:(?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])(?:\/\d{
 
 const dateAdvice = 'A skill states the rule and its reason, not who said it or when. Cut the date and the name beside it; if the history matters, keep it in the frontmatter metadata or in a file under references/. Write a fraction in words.';
 
+const modelVersion = /\bclaude-(?:haiku|sonnet|opus|fable)-\d[\w.-]*/g;
+
+const versionAdvice = "A skill names the tier ('haiku', 'sonnet', 'opus'), not the version, so it stays right when a model ships.";
+
 const lengthAdvice = 'Cut, or move detail into a file under references/ and point to it.';
 
 function datesInProse(text) {
   return text.replace(frontmatter, '').replace(codeSpan, ' ').match(date) ?? [];
 }
 
-function datesGained(before, after) {
+function modelVersions(text) {
+  return text.match(modelVersion) ?? [];
+}
+
+function gained(before, after) {
   const unmatched = new Map();
-  for (const found of datesInProse(before)) unmatched.set(found, (unmatched.get(found) ?? 0) + 1);
-  const gained = [];
-  for (const found of datesInProse(after)) {
+  for (const found of before) unmatched.set(found, (unmatched.get(found) ?? 0) + 1);
+  const added = [];
+  for (const found of after) {
     const left = unmatched.get(found) ?? 0;
     if (left > 0) unmatched.set(found, left - 1);
-    else gained.push(found);
+    else added.push(found);
   }
-  return gained;
+  return [...new Set(added)];
 }
 
 function wordCount(text) {
@@ -53,8 +61,10 @@ function textAfter(toolName, input, before) {
 
 function problemsOf(before, after) {
   const problems = [];
-  const gained = datesGained(before, after);
-  if (gained.length > 0) problems.push(`it adds ${gained.length === 1 ? 'a date' : 'dates'} outside the frontmatter and code spans: ${[...new Set(gained)].join(', ')}. ${dateAdvice}`);
+  const dates = gained(datesInProse(before), datesInProse(after));
+  if (dates.length > 0) problems.push(`it adds ${dates.length === 1 ? 'a date' : 'dates'} outside the frontmatter and code spans: ${dates.join(', ')}. ${dateAdvice}`);
+  const versions = gained(modelVersions(before), modelVersions(after));
+  if (versions.length > 0) problems.push(`it adds ${versions.length === 1 ? 'a model version' : 'model versions'}: ${versions.join(', ')}. ${versionAdvice}`);
   const size = wordCount(after);
   const growth = size - wordCount(before);
   if (size > wordLimit && growth > 0) problems.push(`the file would be ${size.toLocaleString('en-US')} words, ${growth.toLocaleString('en-US')} more than now; the limit is ${wordLimit.toLocaleString('en-US')}. ${lengthAdvice}`);

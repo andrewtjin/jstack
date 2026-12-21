@@ -79,6 +79,19 @@ test('a new skill file with a date in its body is blocked', () => {
   assert.deepEqual(write(null, `${frontmatter}Do this.\n`), allowed);
 });
 
+test('an edit that adds a model version is blocked wherever it sits, and told to name the tier', () => {
+  const { code, stderr } = edit(`${frontmatter}Draft on the workhorse.\n`, 'the workhorse', '`claude-opus-5-5`');
+  assert.equal(code, 2);
+  assert.match(stderr, /adds a model version: claude-opus-5-5\. .*names the tier/);
+  assert.equal(edit(`${frontmatter}Run it.\n`, 'Run it.', "Run it.\n```\nagent(p, { model: 'claude-sonnet-5-5' })\n```").code, 2);
+  assert.equal(write(null, '---\nname: sample\ndescription: A sample skill.\nmodel: claude-haiku-5-5\n---\nBody.\n').code, 2);
+});
+
+test('a tier name, and a version the file already has, are allowed', () => {
+  assert.deepEqual(edit(`${frontmatter}Draft on the workhorse.\n`, 'the workhorse', '`opus`, never on fable'), allowed);
+  assert.deepEqual(edit(`${frontmatter}Draft on \`claude-opus-5-5\`. Keep it.\n`, 'Keep it.', 'Keep it short.'), allowed);
+});
+
 test('an edit that grows a file past the word limit is blocked, with both counts in the message', () => {
   const { code, stderr } = edit(`${frontmatter}${words(4990)} end.\n`, 'end.', `end ${words(20)}.`);
   assert.equal(code, 2);
