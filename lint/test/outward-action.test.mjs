@@ -1,0 +1,182 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const hookPath = fileURLToPath(new URL('../bin/outward-action-hook.mjs', import.meta.url));
+
+const allowed = { code: 0, stderr: '', stdout: '' };
+
+const trailer = 'Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>';
+
+const generatedWith = '\u{1F916} Generated with [Claude Code](https://claude.com/claude-code)';
+
+function hookOnInput(input) {
+  const run = spawnSync(process.execPath, [hookPath], { input, encoding: 'utf8' });
+  return { code: run.status, stderr: run.stderr, stdout: run.stdout };
+}
+
+function hook(tool_name, tool_input, cwd = process.cwd()) {
+  return hookOnInput(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name, tool_input, cwd }));
+}
+
+function bash(command, cwd) {
+  return hook('Bash', { command }, cwd);
+}
+
+function powershell(command) {
+  return hook('PowerShell', { command });
+}
+
+function runpod(tool, tool_input) {
+  return hook(`mcp__plugin_runpod_runpod__${tool}`, tool_input);
+}
+
+function assertAsks(run, reason, label) {
+  assert.deepEqual([run.code, run.stderr], [0, ''], label);
+  const { hookEventName, permissionDecision, permissionDecisionReason } = JSON.parse(run.stdout).hookSpecificOutput;
+  assert.deepEqual([hookEventName, permissionDecision], ['PreToolUse', 'ask'], label);
+  assert.match(permissionDecisionReason, reason, label);
+}
+
+function assertBlocked(run, message, label) {
+  assert.deepEqual([run.code, run.stdout], [2, ''], label);
+  assert.match(run.stderr, message, label);
+}
+
+function folderWith(t, files) {
+  const folder = mkdtempSync(join(tmpdir(), 'outward action '));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
+  return folder;
+}
+
+test('a push is put to the user however git is written', () => {
+  const pushes = [
+    'git push',
+    'git push origin main',
+    'cd repo && git push -u origin feat',
+    'git -C ../repo push',
+    'git -c push.default=current push',
+    'git --no-pager -C "C:/All Files/repo" push origin HEAD',
+    'rtk git push',
+    'rtk proxy git push',
+    'timeout 60 git push',
+    'GIT_SSH_COMMAND="ssh -i key" git push',
+    'git add -A && git commit -m "x" && git push',
+    'git fetch\ngit push',
+    '/usr/bin/git push',
+    'git.exe push',
+    'git push 2>&1 | tail -3',
+    'if git diff --quiet; then git push; fi',
+    'echo $(git push)',
+  ];
+  for (const command of pushes) assertAsks(bash(command), /^outward-action: this command pushes to a remote\. .*need your word/, command);
+  for (const command of ['git push; if ($?) { echo done }', '& git push', 'git -C "C:\\repo\\" push', "git add -A; git commit -m 'x'; git push", 'if ($ok) { git push }']) assertAsks(powershell(command), /pushes to a remote/, command);
+});
+
+test('a command that only mentions a push is let through', () => {
+  const mentions = [
+    'git stash push -m "wip"',
+    'git commit -m "push the button"',
+    'git commit -m "fix; git push fails on CI"',
+    "git commit -m 'retry && git push'",
+    'git commit -m "say \\"hi\\"; git push later"',
+    'git commit -m "fit the 5\\" disk; git push later"',
+    'git log --grep push',
+    'git config push.default current',
+    'echo "git push"',
+    'grep -rn "git push" docs',
+    "cat > deploy.sh <<'EOF'\ngit push origin main\nEOF",
+    'cat <<-EOF > notes.txt\n\tthen run\n\tgit push\n\tEOF',
+    'git commit -m "$(cat <<\'EOF\'\nDocument the release\n\ngit push origin main\nEOF\n)"',
+    '# git push comes later\nls',
+  ];
+  for (const command of mentions) assert.deepEqual(bash(command), allowed, command);
+  assert.deepEqual(powershell("Set-Content notes.txt @'\nDon't forget:\ngit push origin main\n'@"), allowed);
+  assert.deepEqual(powershell('Set-Content notes.txt @"\nSay "go":\ngit push origin main\n"@'), allowed);
+  assert.deepEqual(powershell('git commit -m "fit the 5`" disk; git push later"'), allowed);
+});
+
+test('opening or merging a pull request is put to the user, and reading one is not', () => {
+  assertAsks(bash('gh pr create --title "Add import" --body "First cut."'), /runs gh pr create\. .*need your word/);
+  assertAsks(bash('gh pr merge 12 --squash'), /runs gh pr merge/);
+  assertAsks(bash('git push -u origin feat && gh pr create --fill'), /pushes to a remote and runs gh pr create/);
+  for (const command of ['gh pr view 12', 'gh pr list', 'gh pr checks 12 --watch', 'gh pr diff 12', 'gh issue list', 'gh api repos/o/r/pulls']) assert.deepEqual(bash(command), allowed, command);
+});
+
+test('publishing a package is put to the user', () => {
+  for (const command of ['npm publish', 'npm publish --access public', 'cd pkg && pnpm publish', 'cargo publish', 'uv publish']) assertAsks(bash(command), /publishes with \w+\. .*need your word/, command);
+  for (const command of ['npm run build', 'npm view left-pad', 'npm pack', 'ls publish', 'grep publish package.json', 'node publish.js']) assert.deepEqual(bash(command), allowed, command);
+});
+
+test('starting billable RunPod compute is put to the user', () => {
+  const billable = /starts billable RunPod compute\. .*hourly price/;
+  for (const tool of ['create-pod', 'create-endpoint', 'create-cluster', 'create-network-volume', 'create-global-volume', 'deploy-hub-repo']) assertAsks(runpod(tool, { body: {} }), billable, tool);
+  assertAsks(runpod('pod-action', { id: 'p1', body: { action: 'start' } }), billable);
+  for (const command of ['runpodctl create pod --gpuType "RTX 4090"', 'runpodctl pod create --name x', 'runpodctl start pod p1', 'runpodctl resume pod p1']) assertAsks(bash(command), billable, command);
+});
+
+test('stopping or reading RunPod compute is never held up', () => {
+  for (const action of ['stop', 'terminate', 'restart']) assert.deepEqual(runpod('pod-action', { id: 'p1', body: { action } }), allowed, action);
+  for (const tool of ['list-pods', 'get-pod', 'delete-pod', 'stream-pod-logs', 'exec-pod', 'update-pod']) assert.deepEqual(runpod(tool, { id: 'p1' }), allowed, tool);
+  assert.deepEqual(runpod('pod-action', undefined), allowed);
+  for (const command of ['runpodctl stop pod p1', 'runpodctl get pod', 'runpodctl remove pod p1', 'runpodctl send data.tar']) assert.deepEqual(bash(command), allowed, command);
+});
+
+test('attribution in the text a git or gh command writes is blocked, and the line is named', () => {
+  const body = `gh pr create --title "Add import" --body "$(cat <<'EOF'\n## Summary\nAdds the importer.\n\n${generatedWith}\nEOF\n)"`;
+  assertBlocked(bash(body), /^outward-action: Bash blocked\.[^]*credits a code-generation tool: ".*Generated with \[Claude Code\].*"\. Remove the line/);
+  assertBlocked(bash(`git commit -m "Add import" -m "${trailer}"`), /credits a code-generation tool/);
+  assertBlocked(bash('gh issue comment 5 --body "Generated with Claude Code"'), /credits a code-generation tool/);
+  assertBlocked(bash(`git -C repo tag -a v1 -m "v1\n\n${trailer}"`), /credits a code-generation tool/);
+  assertBlocked(powershell(`gh pr edit 3 --body @'\nBody.\n\n${generatedWith}\n'@`), /^outward-action: PowerShell blocked\./);
+});
+
+test('a command that reads or searches for attribution is let through', () => {
+  for (const command of ['grep -rn "Co-Authored-By: Claude" .', 'git log --grep "Co-Authored-By: Claude"', `git log --format=%B | grep -c "${trailer}"`, 'gh pr view 3 --json body -q .body | grep "Generated with Claude Code"']) {
+    assert.deepEqual(bash(command), allowed, command);
+  }
+});
+
+test('an em dash in the text a gh command writes is blocked, and in a commit it is left to the commit hook', () => {
+  assertBlocked(bash('gh pr create --title "Add import \u2014 first cut" --body "x"'), /^outward-action: Bash blocked\.[^]*has an em dash\. Write a period, a semicolon or a comma/);
+  assertBlocked(bash('gh issue create --title "Bug" --body "It fails \u2014 always."'), /em dash/);
+  assert.deepEqual(bash('gh pr view 3 --json title -q .title | grep "\u2014"'), allowed);
+  assert.deepEqual(bash('git commit -m "Add import \u2014 first cut"'), allowed);
+});
+
+test('a body file a gh command sends is read and judged like inline text', (t) => {
+  const folder = folderWith(t, { 'credit.md': `Summary.\n\n${generatedWith}\n`, 'dash.md': 'It fails \u2014 always.\n', 'clean.md': 'Summary.\n' });
+  assertBlocked(bash('gh pr create --title "Add import" --body-file credit.md', folder), /credits a code-generation tool/);
+  assertBlocked(bash(`gh pr create --title "Add import" --body-file="${join(folder, 'credit.md')}"`), /credits a code-generation tool/);
+  assertBlocked(bash('gh issue comment 5 -F dash.md', folder), /em dash/);
+  assertAsks(bash('gh pr create --title "Add import" --body-file clean.md', folder), /runs gh pr create/);
+  assert.deepEqual(bash('gh issue comment 5 --body-file missing.md', folder), allowed);
+});
+
+test('a fault in the text blocks before the action is asked about', () => {
+  assertBlocked(bash(`git commit -m "x" -m "${trailer}" && git push`), /credits a code-generation tool/);
+});
+
+test('other tools and ordinary commands pass untouched', () => {
+  for (const command of ['ls -la', 'npm test', 'git status', 'git commit -m "Add import"', 'gh pr comment 3 --body "Fixed in the last commit."', '']) assert.deepEqual(bash(command), allowed, command);
+  assert.deepEqual(hook('Read', { file_path: 'git push' }), allowed);
+  assert.deepEqual(hook('Bash', {}), allowed);
+  assert.deepEqual(hook('Bash', undefined), allowed);
+  assert.deepEqual(hook('mcp__github__create_pull_request', { title: 'x' }), allowed);
+});
+
+test('text the parser cannot make sense of is never a tooling fault', () => {
+  for (const command of ['git commit -m "unterminated && git push', "echo 'open", 'cat <<EOF\nno end', '((((', '"', 'git', 'git -C', '=x git push']) {
+    assert.doesNotMatch(bash(command).stderr, /tooling fault/, command);
+    assert.doesNotMatch(powershell(command).stderr, /tooling fault/, command);
+  }
+});
+
+test('input the hook cannot read blocks as a tooling fault', () => {
+  for (const input of ['', 'not json', 'null', '{"tool_name":7}']) assertBlocked(hookOnInput(input), /^outward-action: call blocked because the check itself failed[^]*tooling fault/, input);
+});
