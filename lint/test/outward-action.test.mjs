@@ -292,6 +292,10 @@ test('a variable the shell works out is left as written, and one set from anothe
   assertBlocked(bash(`S="${folder}"; P="$S/credit.md"; gh pr create --title x --body-file "$P"`), /credits a code-generation tool/);
 });
 
+test('a variable that doubles itself over and over is no tooling fault', () => {
+  assert.deepEqual(bash(`x=a; ${'x="$x$x"; '.repeat(40)}echo "$x"`), allowed);
+});
+
 test('a body file named the way Git Bash names a drive is found',{ skip: process.platform !== 'win32' }, (t) => {
   const folder = folderWith(t, { 'credit.md': `Summary.\n\n${generatedWith}\n` });
   const asGitBashNamesIt = folder.replaceAll('\\', '/').replace(/^([A-Za-z]):/, (whole, drive) => `/${drive.toLowerCase()}`);

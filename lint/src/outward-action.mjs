@@ -29,6 +29,9 @@ const ghApiOptionsThatSend = new Set(['-f', '-F', '--field', '--raw-field', '--i
 
 const publishers = new Set(['npm', 'pnpm', 'yarn', 'bun', 'cargo', 'uv', 'poetry']);
 
+// A value that keeps doubling would outgrow memory, and no text git or gh sends is this long.
+const longestValueKept = 100_000;
+
 const runpodVerbsThatBill = new Set(['create', 'start', 'resume', 'deploy']);
 
 const runpodToolThatBills = /^mcp__.*runpod.*__(?:create-(?:pod|endpoint|cluster|network-volume|global-volume)|deploy-hub-repo)$/;
@@ -55,7 +58,10 @@ function filledIn(word, variables) {
 function variablesSetIn(commandWords) {
   const values = new Map();
   // An empty value is one the shell works out when it runs, so the name stays as written.
-  const set = (name, value) => value !== '' && values.set(name.toLowerCase(), filledIn(value, values));
+  const set = (name, value) => {
+    const filled = filledIn(value, values);
+    if (filled !== '' && filled.length <= longestValueKept) values.set(name.toLowerCase(), filled);
+  };
   for (const words of commandWords) {
     for (const word of words) {
       const [, name, value] = word.match(/^([A-Za-z_]\w*)=([^]*)$/) ?? [];
