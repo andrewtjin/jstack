@@ -1,4 +1,4 @@
-const heredocOperator = /<<-?[ \t]*(['"]?)([A-Za-z_]\w*)\1/g;
+const heredocOperator = /(?<!<)<<-?[ \t]*\\?(['"]?)([A-Za-z_][\w-]*)\1/g;
 
 const hereStringOpener = /@(['"])[ \t]*$/;
 
@@ -14,23 +14,31 @@ function markFor(carried, lines) {
   return `\uE000${carried.length - 1}\uE001`;
 }
 
-function linesByText(lines) {
+function linesBy(lines, keyOf) {
   const places = new Map();
   for (const [index, line] of lines.entries()) {
-    const text = line.trim();
-    if (!places.has(text)) places.set(text, []);
-    places.get(text).push(index);
+    const key = keyOf(line);
+    if (!places.has(key)) places.set(key, { lines: [], passed: 0 });
+    places.get(key).lines.push(index);
   }
   return places;
 }
 
+// A lookup resumes where the last for its key stopped, so a long script is read in one pass.
+function firstAtOrAfter(places, key, from) {
+  const found = places.get(key);
+  if (found === undefined) return undefined;
+  while (found.passed < found.lines.length && found.lines[found.passed] < from) found.passed += 1;
+  return found.lines[found.passed];
+}
+
 function heredocsApart(lines, carried) {
-  const places = linesByText(lines);
+  const closers = linesBy(lines, (line) => line.trim());
   const kept = [];
   for (let index = 0; index < lines.length; index += 1) {
     let next = index + 1;
     kept.push(lines[index].replace(heredocOperator, (operator, quote, delimiter) => {
-      const end = places.get(delimiter)?.find((place) => place >= next);
+      const end = firstAtOrAfter(closers, delimiter, next);
       if (end === undefined) return operator;
       const mark = markFor(carried, lines.slice(next, end));
       next = end + 1;
@@ -42,13 +50,12 @@ function heredocsApart(lines, carried) {
 }
 
 function hereStringsApart(lines, carried) {
-  const closers = { "'": [], '"': [] };
-  for (const [index, line] of lines.entries()) if (/^['"]@/.test(line)) closers[line[0]].push(index);
+  const closers = linesBy(lines, (line) => (/^['"]@/.test(line) ? line[0] : ''));
   const kept = [];
   for (let index = 0; index < lines.length; index += 1) {
     let line = lines[index];
     for (let opener = line.match(hereStringOpener); opener !== null; opener = line.match(hereStringOpener)) {
-      const end = closers[opener[1]].find((place) => place > index);
+      const end = firstAtOrAfter(closers, opener[1], index + 1);
       if (end === undefined) break;
       line = line.slice(0, opener.index) + markFor(carried, lines.slice(index + 1, end)) + lines[end].slice(2);
       index = end;
@@ -58,28 +65,39 @@ function hereStringsApart(lines, carried) {
   return kept;
 }
 
-// A heredoc or here-string body is one word of data to the command it feeds, never commands.
+// Text a heredoc carries is one word of data, also for the command a $( ) around it feeds.
 export function simpleCommands(text, shell) {
   const { escape, separators, carriesText } = shells[shell];
   const carried = [];
-  const source = carriesText(text.replace(/\r\n/g, '\n').split('\n'), carried).join('\n');
-  const commands = [[]];
+  const source = carriesText(text.replace(/[\uE000\uE001]/g, '').replace(/\r\n/g, '\n').split('\n'), carried).join('\n');
+  const commands = [];
+  const suspended = [];
+  let words = [];
   let word = null;
   let quote = null;
+  let depth = 0;
   const endWord = () => {
-    if (word !== null) commands.at(-1).push(word.replace(carriedMark, (mark, place) => carried[place] ?? mark));
+    if (word !== null) words.push(word.replace(carriedMark, (mark, place) => carried[place] ?? mark));
     word = null;
   };
   const endCommand = () => {
     endWord();
-    if (commands.at(-1).length > 0) commands.push([]);
+    if (words.length > 0) commands.push(words);
+    words = [];
   };
   for (let index = 0; index < source.length; index += 1) {
     const character = source[index];
     const next = source[index + 1];
-    if (quote !== null) {
-      if (character === quote) quote = null;
-      else if (quote === '"' && character === escape && (next === '"' || next === escape)) {
+    if (quote === "'") {
+      if (character === "'") quote = null;
+      else word += character;
+    } else if (character === '$' && next === '(') {
+      suspended.push({ words, word: word ?? '', quote, depth, start: index });
+      [words, word, quote, depth] = [[], null, null, 0];
+      index += 1;
+    } else if (quote === '"') {
+      if (character === '"') quote = null;
+      else if (character === escape && (next === '"' || next === escape || next === '$')) {
         word += next;
         index += 1;
       } else word += character;
@@ -89,13 +107,26 @@ export function simpleCommands(text, shell) {
     } else if (character === '#' && word === null) {
       const lineEnd = source.indexOf('\n', index);
       index = (lineEnd === -1 ? source.length : lineEnd) - 1;
-    } else if (character === escape && next === '\n') {
-      endWord();
+    } else if (character === escape && next !== undefined) {
+      if (next === '\n') endWord();
+      else word = (word ?? '') + next;
       index += 1;
-    } else if (separators.includes(character)) endCommand();
-    else if (/\s/.test(character)) endWord();
+    } else if (character === ')' && depth === 0 && suspended.length > 0) {
+      endCommand();
+      const outer = suspended.pop();
+      ({ words, quote, depth } = outer);
+      word = outer.word + (source.slice(outer.start, index).match(carriedMark) ?? []).join('\n');
+    } else if (separators.includes(character)) {
+      if (character === '(') depth += 1;
+      if (character === ')' && depth > 0) depth -= 1;
+      endCommand();
+    } else if (/\s/.test(character)) endWord();
     else word = (word ?? '') + character;
   }
   endCommand();
-  return commands.filter((words) => words.length > 0);
+  for (const outer of suspended.reverse()) {
+    ({ words, word } = outer);
+    endCommand();
+  }
+  return commands;
 }

@@ -184,6 +184,8 @@ test('a body file the same command writes is judged by what the command writes, 
   const folder = folderWith(t, { 'pr-body.md': 'Summary.\n\nIt fails \u2014 always.\n' });
   assertAsks(bash(`cat > pr-body.md <<'EOF'\nSummary. It fails, always.\nEOF\ngh pr create --title "Fix" --body-file pr-body.md`, folder), /runs gh pr create/);
   assertBlocked(bash(`cat > new-body.md <<'EOF'\nSummary.\n\n${generatedWith}\nEOF\ngh pr create --title "Fix" --body-file new-body.md`, folder), /credits a code-generation tool/);
+  assertBlocked(bash(`printf '%s\\n' "${generatedWith}" >attached.md; gh pr create --title "Fix" --body-file attached.md`, folder), /credits a code-generation tool/);
+  assertBlocked(bash('echo "It fails \u2014 always." > said.md; gh issue comment 5 -F said.md', folder), /em dash/);
 });
 
 test('other ways to publish through gh are put to the user, and reading through gh is not', () => {
@@ -236,6 +238,106 @@ test('text the parser cannot make sense of is never a tooling fault', () => {
   for (const command of ['git commit -m "unterminated && git push', "echo 'open", 'cat <<EOF\nno end', '((((', '"', 'git', 'git -C', '=x git push']) {
     assert.doesNotMatch(bash(command).stderr, /tooling fault/, command);
     assert.doesNotMatch(powershell(command).stderr, /tooling fault/, command);
+  }
+});
+
+test('an action whose output is captured is still put to the user', () => {
+  const captured = ['url="$(gh pr create --fill)"', 'out="$(git push origin main 2>&1)"; echo "$out"', 'url=$(gh pr create --fill)', 'echo "pushed: $(git push)"', 'echo "$(date): $(git push 2>&1 | tail -1)"', 'out="$( (cd sub && ls) ; git push)"', 'git push origin "$(git branch --show-current'];
+  for (const command of captured) assertAsks(bash(command), /pushes to a remote|runs gh pr create/, command);
+  for (const command of ['$url = gh pr create --fill', '$out = git push origin main 2>&1', '"result: $(git push)"', '1..3 | ForEach-Object { git push }']) {
+    assertAsks(powershell(command), /pushes to a remote|runs gh pr create/, command);
+  }
+  assertBlocked(powershell(`$url = gh pr create --title "Fix" --body "${generatedWith}"`), /credits a code-generation tool/);
+  assertBlocked(powershell(`$null = git commit -m "Fix" -m "${trailer}"`), /credits a code-generation tool/);
+  for (const command of ['echo "\\$(git push) is how it goes out"', "echo '$(git push)'", 'echo "$(git status --short)"']) assert.deepEqual(bash(command), allowed, command);
+});
+
+test('a command that removes the fault from text it reads is let through', (t) => {
+  const folder = folderWith(t, { 'draft.md': `Summary.\n\n${generatedWith}\n`, 'body.md': `Old.\n\n${generatedWith}\n` });
+  const repairs = [
+    `gh pr edit 12 --body "$(gh pr view 12 --json body -q .body | sed '/Generated with \\[Claude Code\\]/d')"`,
+    `gh pr edit 12 --body "$(gh pr view 12 --json body -q .body | sed 's/ \u2014 /, /g')"`,
+    `git commit --amend -m "$(git log -1 --format=%B | sed '/Co-Authored-By: Claude/d')"`,
+  ];
+  for (const command of repairs) assert.deepEqual(bash(command, folder), allowed, command);
+  assertAsks(bash('grep -v "Generated with Claude Code" draft.md > body.md && gh pr create --title Fix --body-file body.md', folder), /runs gh pr create/);
+});
+
+test('text or a path passed through a variable set on the same line is judged', (t) => {
+  const folder = folderWith(t, { 'credit.md': `Summary.\n\n${generatedWith}\n`, 'clean.md': 'Summary.\n' }).replaceAll('\\', '/');
+  assertBlocked(bash(`S="${folder}"; gh pr edit 96 --body-file "$S/credit.md" 2>&1 | tail -2`), /credits a code-generation tool/);
+  assertBlocked(bash(`S="${folder}"; gh pr edit 96 --body-file "\${S}/credit.md"`), /credits a code-generation tool/);
+  assert.deepEqual(bash(`S="${folder}"; gh pr edit 96 --body-file "$S/clean.md"`), allowed);
+  assertBlocked(bash(`S="${folder}"; cat > "$S/new.md" <<'EOF'\n${generatedWith}\nEOF\ngh pr edit 96 --body-file "$S/new.md"`), /credits a code-generation tool/);
+  assertBlocked(bash(`BODY=$(cat <<'EOF'\nSummary.\n\n${generatedWith}\nEOF\n)\ngh pr create --title Fix --body "$BODY"`), /credits a code-generation tool/);
+  assertBlocked(powershell(`$body = @'\nSummary.\n\n${generatedWith}\n'@\ngh pr create --title Fix --body $Body`), /credits a code-generation tool/);
+});
+
+test('a body file named the way Git Bash names a drive is found', { skip: process.platform !== 'win32' }, (t) => {
+  const folder = folderWith(t, { 'credit.md': `Summary.\n\n${generatedWith}\n` });
+  const asGitBashNamesIt = folder.replaceAll('\\', '/').replace(/^([A-Za-z]):/, (whole, drive) => `/${drive.toLowerCase()}`);
+  assertBlocked(bash(`gh pr create --title Fix --body-file "${asGitBashNamesIt}/credit.md"`), /credits a code-generation tool/);
+});
+
+test('release notes in a file are read like a body file', (t) => {
+  const folder = folderWith(t, { 'notes.md': `First release.\n\n${generatedWith}\n` });
+  assertBlocked(bash('gh release create v1.2.0 --notes-file notes.md', folder), /credits a code-generation tool/);
+});
+
+test('gh api methods and inputs are read however they are written', () => {
+  for (const command of ['gh api -XPUT repos/o/r/pulls/12/merge', 'gh api repos/o/r/pulls --input pr.json', 'gh api -X post repos/o/r/pulls']) assertAsks(bash(command), /writes a pull request through gh api/, command);
+  assert.deepEqual(bash('gh api -X get repos/o/r/pulls -f state=open'), allowed);
+});
+
+test('a publish is seen wherever the word falls among the options', () => {
+  for (const command of ['npm --registry https://r.example --tag beta publish', 'pnpm --filter a --filter b publish', 'yarn workspace @me/core npm publish']) assertAsks(bash(command), /publishes with \w+/, command);
+  assertAsks(bash('runpodctl deploy owner/worker'), /starts billable RunPod compute/);
+});
+
+test('every word that can stand before a program is read past', () => {
+  const pushes = [
+    'time git push',
+    'nice git push',
+    'nohup git push',
+    'command git push',
+    'builtin command git push',
+    'stdbuf -oL git push',
+    'env GIT_TRACE=1 git push',
+    'sudo git push',
+    'winpty git push',
+    'if git push; then echo ok; fi',
+    'if ok; then ls; else git push; fi',
+    'if a; then ls; elif git push; then ls; fi',
+    'for r in a b; do git push $r; done',
+    'while git push; do sleep 1; done',
+    'until git push; do sleep 5; done',
+    'ok || ! git push',
+  ];
+  for (const command of pushes) assertAsks(bash(command), /pushes to a remote/, command);
+});
+
+test('a quote mark the shell takes literally opens no quote', () => {
+  assertAsks(bash('echo \\"note; git push'), /pushes to a remote/);
+  assert.deepEqual(bash('grep -c foo\\|bar notes.txt'), allowed);
+});
+
+test('a heredoc is closed where the shell closes it', () => {
+  assertAsks(bash('cat <<EOF > empty.txt\nEOF\ngit push\nEOF'), /pushes to a remote/);
+  for (const command of ['cat <<\\EOF > notes.txt\ngit push\nEOF', 'cat <<END-NOTES > notes.txt\ngit push\nEND-NOTES']) assert.deepEqual(bash(command), allowed, command);
+  assertAsks(bash('cat <<< "END"\ngit push\nEND'), /pushes to a remote/);
+  assertBlocked(powershell(`gh pr edit 3 --body @'\r\nBody.\r\n\r\n${generatedWith}\r\n'@`), /credits a code-generation tool/);
+  assert.deepEqual(powershell("Set-Content notes.txt @'\r\nDon't forget:\r\ngit push origin main\r\n'@\r\n"), allowed);
+});
+
+test('the marks the parser uses for carried text mean nothing when the command holds them', () => {
+  assert.deepEqual(bash(`git commit -m "x \uE0000\uE001"; cat <<'EOF' > fixture.txt\n${trailer}\nEOF`), allowed);
+});
+
+test('many heredoc openers after many lines that could close them are read quickly', () => {
+  for (const [shell, command] of [[bash, 'a\n'.repeat(20000) + 'x <<a\n'.repeat(20000)], [powershell, "'@\n".repeat(20000) + "echo @'\n".repeat(20000)]]) {
+    const started = Date.now();
+    assert.doesNotMatch(shell(command).stderr, /tooling fault/);
+    assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`);
   }
 });
 

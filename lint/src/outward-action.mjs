@@ -27,6 +27,8 @@ const ghActions = new Set(['pr create', 'pr merge', 'repo create', 'release crea
 
 const ghApiOptionsThatSend = new Set(['-f', '-F', '--field', '--raw-field', '--input']);
 
+const programsThatWriteTheirWords = new Set(['cat', 'echo', 'printf']);
+
 const publishers = new Set(['npm', 'pnpm', 'yarn', 'bun', 'cargo', 'uv', 'poetry']);
 
 const runpodVerbsThatBill = new Set(['create', 'start', 'resume', 'deploy']);
@@ -43,10 +45,27 @@ function isBeforeTheProgram(word, index) {
   return /^[A-Za-z_]\w*=/.test(word) || wordsBeforeTheProgram.has(programName(word)) || (index > 0 && /^[-\d]/.test(word));
 }
 
-function invocation(words) {
-  let index = 0;
+function setsAPowershellVariable(words) {
+  return /^\$[\w:]+$/.test(words[0] ?? '') && words[1] === '=';
+}
+
+// Names are kept in lower case because PowerShell ignores case in them.
+function variablesSetIn(commandWords) {
+  const values = new Map();
+  for (const words of commandWords) {
+    for (const word of words) {
+      const [, name, value] = word.match(/^([A-Za-z_]\w*)=([^]*)$/) ?? [];
+      if (name !== undefined) values.set(name.toLowerCase(), value);
+    }
+    if (setsAPowershellVariable(words) && words.length === 3) values.set(words[0].slice(1).toLowerCase(), words[2]);
+  }
+  return values;
+}
+
+function invocation(words, variables) {
+  let index = setsAPowershellVariable(words) ? 2 : 0;
   while (index < words.length && isBeforeTheProgram(words[index], index)) index += 1;
-  const args = words.slice(index + 1);
+  const args = words.slice(index + 1).map((word) => word.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (reference, name) => variables.get(name.toLowerCase()) ?? reference));
   const [first, second] = args.filter((arg) => !arg.startsWith('-'));
   return { program: programName(words[index] ?? ''), args, first, second };
 }
@@ -65,7 +84,7 @@ function gitSubcommand(args) {
 
 function ghApiWritesAPullRequest(args) {
   if (!args.some((arg) => /\/pulls(?:\/|$)/.test(arg))) return false;
-  const method = valueOf(args, ['-X', '--method']);
+  const method = valueOf(args, ['-X', '--method']) ?? args.find((arg) => /^-X\w/.test(arg))?.slice(2);
   return method === undefined ? args.some((arg) => ghApiOptionsThatSend.has(arg)) : method.toUpperCase() !== 'GET';
 }
 
@@ -84,7 +103,7 @@ function outwardAction(command) {
   if (program === 'git') return sending(gitSubcommand(args) === 'push' ? 'pushes to a remote' : null);
   if (program === 'gh') return sending(ghAction(command));
   if (program === 'runpodctl') return runpodVerbsThatBill.has(first) || runpodVerbsThatBill.has(second) ? startsCompute : null;
-  return sending(publishers.has(program) && (first === 'publish' || second === 'publish') ? `publishes with ${program}` : null);
+  return sending(publishers.has(program) && args.includes('publish') ? `publishes with ${program}` : null);
 }
 
 function writesTextWithGh({ program, first, second }) {
@@ -95,18 +114,23 @@ function writesText(command) {
   return writesTextWithGh(command) || (command.program === 'git' && gitSubcommandsThatWriteText.has(gitSubcommand(command.args)));
 }
 
-function redirectsInto(path) {
-  return ({ args }) => args.some((arg, index) => arg === `>${path}` || arg === `>>${path}` || (arg === path && /^>>?$/.test(args[index - 1] ?? '')));
+function rewrites(path) {
+  return ({ args }) => args.some((arg, index) => arg === `>${path}` || (arg === path && args[index - 1] === '>'));
 }
 
-// A file this line rewrites is judged by what the line writes, not by the stale copy on disk.
+// Git Bash writes C:\x as /c/x, which node cannot open.
+function asNodeOpensIt(path) {
+  return process.platform === 'win32' ? path.replace(/^\/([A-Za-z])\//, '$1:/') : path;
+}
+
+// A file this line rewrites is judged by what the line writes into it, when that can be read.
 function bodyFileText(command, commands, cwd) {
   const path = valueOf(command.args, ['--body-file', '--notes-file', '-F']);
   if (path === undefined) return '';
-  const writer = commands.find(redirectsInto(path));
-  if (writer !== undefined) return writer.args.join('\n');
+  const writers = commands.filter(rewrites(path));
+  if (writers.length > 0) return writers.filter(({ program }) => programsThatWriteTheirWords.has(program)).flatMap(({ args }) => args).join('\n');
   try {
-    return readFileSync(resolve(cwd, path), 'utf8');
+    return readFileSync(resolve(cwd, asNodeOpensIt(path)), 'utf8');
   } catch {
     return '';
   }
@@ -128,7 +152,9 @@ function listed(values) {
 }
 
 function commandVerdict(toolName, text, cwd) {
-  const commands = simpleCommands(text, toolName).map(invocation);
+  const commandWords = simpleCommands(text, toolName);
+  const variables = variablesSetIn(commandWords);
+  const commands = commandWords.map((words) => invocation(words, variables));
   const faults = listed(commands.flatMap((command) => faultsOf(command, commands, cwd)));
   if (faults.length > 0) return { block: [`outward-action: ${toolName} blocked. The text this command sends with git or gh breaks the rules for what goes out in your name:`, ...faults.map((fault) => `  ${fault}`)].join('\n') };
   const actions = commands.map(outwardAction).filter(Boolean);
