@@ -4,6 +4,8 @@ const hereStringOpener = /@(['"])[ \t]*$/;
 
 const carriedMark = /\uE000(\d+)\uE001/g;
 
+export const programsThatPrintTheirWords = new Set(['cat', 'echo', 'printf']);
+
 const shells = {
   Bash: { escape: '\\', separators: ';|&\n()`', carriesText: heredocsApart },
   PowerShell: { escape: '`', separators: ';|&\n(){}', carriesText: hereStringsApart },
@@ -65,7 +67,7 @@ function hereStringsApart(lines, carried) {
   return kept;
 }
 
-// Text a heredoc carries is one word of data, also for the command a $( ) around it feeds.
+// A heredoc body is one word of data. What cat, echo or printf print in $( ) joins the outer word.
 export function simpleCommands(text, shell) {
   const { escape, separators, carriesText } = shells[shell];
   const carried = [];
@@ -92,7 +94,7 @@ export function simpleCommands(text, shell) {
       if (character === "'") quote = null;
       else word += character;
     } else if (character === '$' && next === '(') {
-      suspended.push({ words, word: word ?? '', quote, depth, start: index });
+      suspended.push({ words, word: word ?? '', quote, depth, from: commands.length });
       [words, word, quote, depth] = [[], null, null, 0];
       index += 1;
     } else if (quote === '"') {
@@ -115,7 +117,8 @@ export function simpleCommands(text, shell) {
       endCommand();
       const outer = suspended.pop();
       ({ words, quote, depth } = outer);
-      word = outer.word + (source.slice(outer.start, index).match(carriedMark) ?? []).join('\n');
+      const printed = commands.slice(outer.from).filter(([program]) => programsThatPrintTheirWords.has(program));
+      word = outer.word + printed.map((inner) => inner.slice(1).join('\n')).join('\n');
     } else if (separators.includes(character)) {
       if (character === '(') depth += 1;
       if (character === ')' && depth > 0) depth -= 1;

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isAttribution } from './rules/no-ai-attribution.mjs';
 import { hasEmDash } from './rules/no-em-dash.mjs';
-import { simpleCommands } from './shell-words.mjs';
+import { programsThatPrintTheirWords, simpleCommands } from './shell-words.mjs';
 
 const rules = {
   sends: 'Pushes, pull requests, merges and publishing need your word.',
@@ -27,8 +27,6 @@ const ghActions = new Set(['pr create', 'pr merge', 'repo create', 'release crea
 
 const ghApiOptionsThatSend = new Set(['-f', '-F', '--field', '--raw-field', '--input']);
 
-const programsThatWriteTheirWords = new Set(['cat', 'echo', 'printf']);
-
 const publishers = new Set(['npm', 'pnpm', 'yarn', 'bun', 'cargo', 'uv', 'poetry']);
 
 const runpodVerbsThatBill = new Set(['create', 'start', 'resume', 'deploy']);
@@ -50,14 +48,20 @@ function setsAPowershellVariable(words) {
 }
 
 // Names are kept in lower case because PowerShell ignores case in them.
+function filledIn(word, variables) {
+  return word.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (reference, name) => variables.get(name.toLowerCase()) ?? reference);
+}
+
 function variablesSetIn(commandWords) {
   const values = new Map();
+  // An empty value is one the shell works out when it runs, so the name stays as written.
+  const set = (name, value) => value !== '' && values.set(name.toLowerCase(), filledIn(value, values));
   for (const words of commandWords) {
     for (const word of words) {
       const [, name, value] = word.match(/^([A-Za-z_]\w*)=([^]*)$/) ?? [];
-      if (name !== undefined) values.set(name.toLowerCase(), value);
+      if (name !== undefined) set(name, value);
     }
-    if (setsAPowershellVariable(words) && words.length === 3) values.set(words[0].slice(1).toLowerCase(), words[2]);
+    if (setsAPowershellVariable(words) && words.length === 3) set(words[0].slice(1), words[2]);
   }
   return values;
 }
@@ -65,7 +69,7 @@ function variablesSetIn(commandWords) {
 function invocation(words, variables) {
   let index = setsAPowershellVariable(words) ? 2 : 0;
   while (index < words.length && isBeforeTheProgram(words[index], index)) index += 1;
-  const args = words.slice(index + 1).map((word) => word.replace(/\$\{?([A-Za-z_]\w*)\}?/g, (reference, name) => variables.get(name.toLowerCase()) ?? reference));
+  const args = words.slice(index + 1).map((word) => filledIn(word, variables));
   const [first, second] = args.filter((arg) => !arg.startsWith('-'));
   return { program: programName(words[index] ?? ''), args, first, second };
 }
@@ -128,7 +132,7 @@ function bodyFileText(command, commands, cwd) {
   const path = valueOf(command.args, ['--body-file', '--notes-file', '-F']);
   if (path === undefined) return '';
   const writers = commands.filter(rewrites(path));
-  if (writers.length > 0) return writers.filter(({ program }) => programsThatWriteTheirWords.has(program)).flatMap(({ args }) => args).join('\n');
+  if (writers.length > 0) return writers.filter(({ program }) => programsThatPrintTheirWords.has(program)).flatMap(({ args }) => args).join('\n');
   try {
     return readFileSync(resolve(cwd, asNodeOpensIt(path)), 'utf8');
   } catch {

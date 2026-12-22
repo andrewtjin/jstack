@@ -273,7 +273,26 @@ test('text or a path passed through a variable set on the same line is judged', 
   assertBlocked(powershell(`$body = @'\nSummary.\n\n${generatedWith}\n'@\ngh pr create --title Fix --body $Body`), /credits a code-generation tool/);
 });
 
-test('a body file named the way Git Bash names a drive is found', { skip: process.platform !== 'win32' }, (t) => {
+test('what cat, echo or printf print inside a substitution is text the outer command sends, and what another program reads is not', () => {
+  assertBlocked(bash(`git commit -m "$(printf 'Fix\\n\\n${trailer}')"`), /credits a code-generation tool/);
+  assertBlocked(bash(`git commit -m "$(echo "Fix"; echo; echo "${trailer}")"`), /credits a code-generation tool/);
+  assertBlocked(bash(`gh pr create --title Fix --body "$(printf '%s\\n' "Summary" "" "${generatedWith}")"`), /credits a code-generation tool/);
+  const read = [
+    `n=$(grep -c "x" <<'EOF'\n${trailer}\nEOF\n); gh pr comment 3 --body "found $n"`,
+    `echo "${trailer}" > fixture.txt; git commit -m "$(git log -1 --format=%s)"`,
+    `gh pr edit 12 --body "$(gh pr view 12 --json body -q .body | python - <<'PY'\nimport sys\nprint(''.join(l for l in sys.stdin if 'Generated with Claude Code' not in l))\nPY\n)"`,
+  ];
+  for (const command of read) assert.deepEqual(bash(command), allowed, command);
+});
+
+test('a variable the shell works out is left as written, and one set from another is filled in', (t) => {
+  const folder = folderWith(t, { 'credit.md': `Summary.\n\n${generatedWith}\n` }).replaceAll('\\', '/');
+  assertAsks(bash(`F=$(mktemp); echo "${trailer}" > fixture.txt; cat > "$F" <<'EOF'\nclean\nEOF\ngh pr create --title x --body-file "$F"`), /runs gh pr create/);
+  assertBlocked(bash(`F=$(mktemp); cat > "$F" <<'EOF'\n${generatedWith}\nEOF\ngh pr create --title x --body-file "$F"`), /credits a code-generation tool/);
+  assertBlocked(bash(`S="${folder}"; P="$S/credit.md"; gh pr create --title x --body-file "$P"`), /credits a code-generation tool/);
+});
+
+test('a body file named the way Git Bash names a drive is found',{ skip: process.platform !== 'win32' }, (t) => {
   const folder = folderWith(t, { 'credit.md': `Summary.\n\n${generatedWith}\n` });
   const asGitBashNamesIt = folder.replaceAll('\\', '/').replace(/^([A-Za-z]):/, (whole, drive) => `/${drive.toLowerCase()}`);
   assertBlocked(bash(`gh pr create --title Fix --body-file "${asGitBashNamesIt}/credit.md"`), /credits a code-generation tool/);
