@@ -90,7 +90,7 @@ export default ({ outwardAction: { noEmDashInGitHubText, ...kept }, ...core }) =
 | `modelsThatNeedAGo` | Model tiers the agent-model hook puts to the user | `fable` |
 | `outwardAction` | The outward-action rules, by name | `irreversibleOnGitHub`, `packagePublish`, `billableRunpod`, `noAttributionInSentText`, `noEmDashInGitHubText` |
 
-An outward-action rule is an object holding one or more of three functions:
+An outward-action rule is an object holding one or more of three functions. A rule given the name of a core rule replaces it.
 
 ```js
 export const deployQueue = {
@@ -106,6 +106,6 @@ export const deployQueue = {
 
 Keep a setup on a branch of its own that only adds files under `lint/setup/`. Merging `main` into it then never conflicts, and `node release/release.mjs` run on that branch makes the core and the setup live together. Tests beside the rules (`lint/setup/*.test.mjs`) run with the linter's own at each release. A release from a tree with no setup, `main` for instance, is refused while the live copy runs one, so a setup's rules never stop running unnoticed; `--without-setup` releases it anyway. The `setup/andrewtjin` branch is one such setup.
 
-A setup that cannot be loaded, leaves a part out or returns a part no hook reads makes the outward-action hook, the agent-model hook and the linter all block until it is fixed, instead of running without its rules. A `lint/setup` folder with no `index.mjs` in it counts as a setup that cannot be loaded. A part that holds something wrong blocks the one that reads it: a linter rule that does not exist, a name that is not a tier, outward-action rules given as anything but an object of named rules, or a rule with a function spelled wrong. `JSTACK_SETUP` names another setup file to use in its place; set to nothing, it runs the core alone, which is how the core's tests give the same result on every branch.
+A setup that cannot be loaded, leaves a part out or returns a part no hook reads makes the outward-action hook, the agent-model hook and the linter all block until it is fixed, instead of running without its rules. A `lint/setup` folder with no `index.mjs` in it counts as a setup that cannot be loaded, and the linter's tests load the checkout's own setup, so a release refuses a tree whose setup would not load. A setup in any other folder is not read. A part that holds something wrong blocks the one that reads it: a linter rule that does not exist, a name that is not a tier, outward-action rules given as anything but an object of named rules, or a rule with a function spelled wrong. `JSTACK_SETUP` names another setup file to use in its place; set to nothing, it runs the core alone, which is how the core's tests give the same result on every branch.
 
 The linter's rules can be chosen but not added to. The skill-text and recommendation hooks hold one rule each; leave one unwired to turn it off.
