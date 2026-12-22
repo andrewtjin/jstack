@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const usage = [
-  'Usage: node release/release.mjs [--source <repo>] [--to <directory>]',
+  'Usage: node release/release.mjs [--source <repo>] [--to <directory>] [--without-setup]',
   '',
   'Makes the committed HEAD of <repo> the live copy that git hooks, skills and the plugin marketplace run.',
   'It clones HEAD beside the live copy, installs each package from its lockfile and runs its tests there,',
@@ -17,6 +17,9 @@ const usage = [
   '',
   '--source  repository to release (default: the one holding this script)',
   '--to      live directory (default: ~/.jstack)',
+  '',
+  'A tree with no lint/setup is refused over a live copy that has one, since the rules that setup adds would stop running:',
+  'release from the branch that holds the setup. --without-setup releases it anyway.',
 ].join('\n');
 
 const packages = ['lint', 'driver/terminal', 'driver/app'];
@@ -24,6 +27,8 @@ const packages = ['lint', 'driver/terminal', 'driver/app'];
 const pluginFolder = 'plugins-fork';
 
 const pluginCheck = 'node scripts/check-release.mjs';
+
+const setupFolder = 'lint/setup';
 
 // An inherited NODE_TEST_CONTEXT or NODE_OPTIONS can make the test runner skip tests and still exit 0.
 const { NODE_TEST_CONTEXT: _context, NODE_OPTIONS: _options, ...environment } = process.env;
@@ -89,7 +94,7 @@ function swapIn(next, live, previous) {
 }
 
 function main() {
-  const { values } = parseArgs({ options: { source: { type: 'string' }, to: { type: 'string' }, help: { type: 'boolean' } } });
+  const { values } = parseArgs({ options: { source: { type: 'string' }, to: { type: 'string' }, 'without-setup': { type: 'boolean' }, help: { type: 'boolean' } } });
   if (values.help) {
     console.log(usage);
     return 0;
@@ -107,6 +112,12 @@ function main() {
   remove(next);
   git('clone', '--quiet', source, next);
   const commit = git('-C', next, 'rev-parse', '--short', 'HEAD');
+
+  if (!values['without-setup'] && existsSync(join(live, setupFolder)) && !existsSync(join(next, setupFolder))) {
+    discard(next);
+    console.error(`release: the live copy runs a setup (${setupFolder}) and ${commit} has none, so the rules it adds would stop running; release from the branch that holds the setup, or pass --without-setup`);
+    return 1;
+  }
 
   const failed = firstFailure(next);
   if (failed !== null) {

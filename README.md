@@ -104,7 +104,7 @@ export const deployQueue = {
 | `asksOfTool(toolName, input)` | Any tool call the hook is wired on | The same |
 | `faultInText(text, { withGh })` | The text a `git` or `gh` command sends; `withGh` is false for a commit, tag, merge or note | A sentence naming the fault, which blocks the call, or `null` |
 
-Keep a setup on a branch of its own that only adds files under `lint/setup/`. Merging `main` into it then never conflicts, and `node release/release.mjs` run on that branch makes the core and the setup live together. Tests beside the rules (`lint/setup/*.test.mjs`) run with the linter's own at each release. The `setup/andrewtjin` branch is one such setup.
+Keep a setup on a branch of its own that only adds files under `lint/setup/`. Merging `main` into it then never conflicts, and `node release/release.mjs` run on that branch makes the core and the setup live together. Tests beside the rules (`lint/setup/*.test.mjs`) run with the linter's own at each release. A release from a tree with no setup, `main` for instance, is refused while the live copy runs one, so a setup's rules never stop running unnoticed; `--without-setup` releases it anyway. The `setup/andrewtjin` branch is one such setup.
 
 A setup that cannot be loaded, leaves a part out, names a linter rule that does not exist or holds a rule with a part spelled wrong makes the outward-action hook, the agent-model hook and the linter block until it is fixed, instead of running without its rules. `JSTACK_SETUP` names another setup file to use in its place; set to nothing, it runs the core alone, which is how the core's tests give the same result on every branch.
 
