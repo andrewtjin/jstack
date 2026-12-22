@@ -5,6 +5,7 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cliPath, isolatedGitEnv, makeRepo } from './helpers.mjs';
 
 const lintRoot = fileURLToPath(new URL('..', import.meta.url));
 
@@ -104,4 +105,59 @@ test('a checkout runs the setup in its own lint/setup folder, and JSTACK_SETUP s
   writeFileSync(join(root, 'setup', 'index.mjs'), withDeploy);
   assertAsks(bash('deploy production', { root }), /deploys to production/);
   assert.deepEqual(bash('deploy production', { root, setup: coreOnly }), allowed);
+});
+
+const linterRules = ['terse-comments', 'no-ai-attribution', 'no-new-markdown', 'no-empty-files', 'no-stray-bytes', 'no-em-dash'];
+
+function repoBreakingEveryLinterRule(t) {
+  const repo = makeRepo(t);
+  const base = repo.commitAll('base');
+  repo.write('a.js', '// The first line of a comment that runs on,\n// and its second line.\nexport const a = 1;\n');
+  repo.write('b.txt', 'Co-Authored-By: Claude <noreply@anthropic.com>\n');
+  repo.write('notes.md', '# Notes\n');
+  repo.write('empty.txt', '');
+  repo.write('bom.txt', '\uFEFFtext\n');
+  const head = repo.commitAll('Add everything \u2014 all at once');
+  return { repo, base, head };
+}
+
+function lint(args, setup, input = '') {
+  const run = spawnSync(process.execPath, [cliPath, ...args], { input, encoding: 'utf8', env: { ...isolatedGitEnv, JSTACK_SETUP: setup } });
+  const rules = new Set([...run.stdout.matchAll(/^[0-9a-f]{7}:.+:\d+: ([a-z-]+): /gm)].map(([, rule]) => rule));
+  return { code: run.status, stderr: run.stderr, rules: linterRules.filter((rule) => rules.has(rule)) };
+}
+
+test('a setup chooses which linter rules run, and each rule it leaves out stops reporting while the others go on', (t) => {
+  const { repo, base } = repoBreakingEveryLinterRule(t);
+  const range = ['--range', `${base}..HEAD`, '--repo', repo.root];
+  assert.deepEqual(lint(range, coreOnly), { code: 1, stderr: '', rules: linterRules });
+  for (const dropped of linterRules) {
+    const setup = setupFile(t, `export default (core) => ({ ...core, diffLint: core.diffLint.filter((rule) => rule !== '${dropped}') });\n`);
+    assert.deepEqual(lint(range, setup), { code: 1, stderr: '', rules: linterRules.filter((rule) => rule !== dropped) }, dropped);
+  }
+  assert.deepEqual(lint(range, setupFile(t, 'export default (core) => ({ ...core, diffLint: [] });\n')), { code: 0, stderr: '', rules: [] });
+});
+
+test('the commit message check and the pre-push check follow the setup too', (t) => {
+  const { repo, head } = repoBreakingEveryLinterRule(t);
+  const withoutEmDash = setupFile(t, "export default (core) => ({ ...core, diffLint: core.diffLint.filter((rule) => rule !== 'no-em-dash') });\n");
+  const message = join(scratch(t), 'COMMIT_EDITMSG');
+  writeFileSync(message, 'Add everything \u2014 all at once\n');
+  assert.equal(lint(['--message-file', message], coreOnly).code, 1);
+  assert.equal(lint(['--message-file', message], withoutEmDash).code, 0);
+  const withoutAttribution = setupFile(t, "export default (core) => ({ ...core, diffLint: core.diffLint.filter((rule) => rule !== 'no-ai-attribution') });\n");
+  const push = ['--pre-push', 'origin', '--repo', repo.root];
+  const refs = `refs/heads/main ${head} refs/heads/main ${'0'.repeat(40)}\n`;
+  assert.deepEqual(lint(push, coreOnly, refs), { code: 1, stderr: '', rules: ['no-ai-attribution'] });
+  assert.deepEqual(lint(push, withoutEmDash, refs), { code: 1, stderr: '', rules: ['no-ai-attribution'] });
+  assert.deepEqual(lint(push, withoutAttribution, refs), { code: 0, stderr: '', rules: [] });
+});
+
+test('a setup that names a rule the linter does not have is an error, not a rule quietly left out', (t) => {
+  const { repo } = repoBreakingEveryLinterRule(t);
+  const setup = setupFile(t, "export default (core) => ({ ...core, diffLint: [...core.diffLint, 'no-tabs', 'no-emdash'] });\n");
+  const { code, stderr } = lint(['--worktree', '--repo', repo.root], setup);
+  assert.equal(code, 2);
+  assert.match(stderr, /the setup lists no-tabs, no-emdash, which this linter does not have; its rules are terse-comments, no-ai-attribution, no-new-markdown, no-empty-files, no-stray-bytes, no-em-dash/);
+  assert.equal(lint(['--worktree', '--repo', repo.root], setupFile(t, "export default (core) => ({ ...core, diffLint: 'no-em-dash' });\n")).code, 2);
 });

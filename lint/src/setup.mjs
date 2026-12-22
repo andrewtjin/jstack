@@ -7,6 +7,7 @@ import { billableRunpod } from './outward/runpod.mjs';
 import { noAttributionInSentText, noEmDashInGitHubText } from './outward/sent-text.mjs';
 
 export const core = {
+  diffLint: ['terse-comments', 'no-ai-attribution', 'no-new-markdown', 'no-empty-files', 'no-stray-bytes', 'no-em-dash'],
   outwardAction: { irreversibleOnGitHub, packagePublish, billableRunpod, noAttributionInSentText, noEmDashInGitHubText },
 };
 

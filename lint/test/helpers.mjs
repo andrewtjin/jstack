@@ -19,6 +19,7 @@ export const isolatedGitEnv = {
   GIT_COMMITTER_NAME: 'Test Author',
   GIT_COMMITTER_EMAIL: 'author@example.com',
   DIFF_LINT_LOG: join(isolatedHome, 'lint.jsonl'),
+  JSTACK_SETUP: '',
 };
 
 export function runCli(args, options = {}) {

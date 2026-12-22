@@ -20,6 +20,10 @@ const commentsAllowLabel = 'listed in commentsAllow';
 
 const scissorsLine = /^# -+ >8 -+$/;
 
+const commentsRule = 'terse-comments';
+
+const attributionRule = 'no-ai-attribution';
+
 function globList(config, key) {
   const globs = config[key] ?? [];
   if (!Array.isArray(globs) || !globs.every((glob) => typeof glob === 'string')) {
@@ -47,9 +51,13 @@ function messageLines(message, { cutAtScissors }) {
   return lines;
 }
 
-function checkMessage(path, message, options) {
+function chosenOf(rules, checks) {
+  return checks.filter(([rule]) => rules.includes(rule)).map(([, check]) => check);
+}
+
+function checkMessage(rules, path, message, options) {
   const lines = messageLines(message, options);
-  return [...checkAttribution(path, lines), ...checkMessageBytes(path, lines), ...checkEmDash(path, lines)];
+  return chosenOf(rules, messageChecks).flatMap((check) => check(path, lines));
 }
 
 function emptyReport() {
@@ -76,25 +84,38 @@ function checkFileComments(files, { commentsAllow, docCommentsAllow }) {
 
 const noComments = { violations: [], notChecked: new Map(), directives: 0, commentsAdded: 0 };
 
-function checkAllRules(unit, config, textFiles) {
-  const comments = checkFileComments(textFiles, config);
-  const violations = [
-    ...comments.violations,
-    ...checkFileAttribution(textFiles, config.attributionAllow),
-    ...checkMarkdown(unit.files, config.markdownAllow),
-    ...checkEmptyFiles(unit.files, config.emptyFilesAllow),
-    ...checkFileBytes(textFiles, config.byteOrderMarkAllow),
-    ...(unit.message === null ? [] : checkMessage('COMMIT_MSG', unit.message, { cutAtScissors: false })),
-  ];
-  return { comments, violations };
+const fileChecks = [
+  [attributionRule, (unit, config, textFiles) => checkFileAttribution(textFiles, config.attributionAllow)],
+  ['no-new-markdown', (unit, config) => checkMarkdown(unit.files, config.markdownAllow)],
+  ['no-empty-files', (unit, config) => checkEmptyFiles(unit.files, config.emptyFilesAllow)],
+  ['no-stray-bytes', (unit, config, textFiles) => checkFileBytes(textFiles, config.byteOrderMarkAllow)],
+];
+
+const messageChecks = [
+  [attributionRule, checkAttribution],
+  ['no-stray-bytes', checkMessageBytes],
+  ['no-em-dash', checkEmDash],
+];
+
+const everyRule = [...new Set([commentsRule, ...[...fileChecks, ...messageChecks].map(([rule]) => rule)])];
+
+function known(rules) {
+  if (!Array.isArray(rules)) throw new Error(`the setup must give diffLint as a list of rule names; the rules are ${everyRule.join(', ')}`);
+  const unknown = rules.filter((rule) => !everyRule.includes(rule));
+  if (unknown.length > 0) throw new Error(`the setup lists ${unknown.join(', ')}, which this linter does not have; its rules are ${everyRule.join(', ')}`);
+  return rules;
 }
 
-function checkAttributionOnly(unit, config, textFiles) {
-  const violations = [
-    ...checkFileAttribution(textFiles, config.attributionAllow),
-    ...checkAttribution('COMMIT_MSG', messageLines(unit.message, { cutAtScissors: false })),
-  ];
-  return { comments: noComments, violations };
+function checkUnitWith(rules) {
+  return (unit, config, textFiles) => {
+    const comments = rules.includes(commentsRule) ? checkFileComments(textFiles, config) : noComments;
+    const violations = [
+      ...comments.violations,
+      ...chosenOf(rules, fileChecks).flatMap((check) => check(unit, config, textFiles)),
+      ...(unit.message === null ? [] : checkMessage(rules, 'COMMIT_MSG', unit.message, { cutAtScissors: false })),
+    ];
+    return { comments, violations };
+  };
 }
 
 function addUnit(report, unit, checkUnit) {
@@ -114,22 +135,24 @@ function addUnit(report, unit, checkUnit) {
   if (report.commits !== null) report.commits += 1;
 }
 
-export function lintRepository({ repo, mode, range }) {
+export function lintRepository({ repo, mode, range, rules }) {
+  const checkUnit = checkUnitWith(known(rules));
   const root = repositoryRoot(repo);
   const report = { ...emptyReport(), changedFiles: 0, commits: mode === 'range' ? 0 : null };
-  for (const unit of collectUnits(root, mode, range)) addUnit(report, unit, checkAllRules);
+  for (const unit of collectUnits(root, mode, range)) addUnit(report, unit, checkUnit);
   return report;
 }
 
-export function lintPush({ repo, remote, refUpdates }) {
+export function lintPush({ repo, remote, refUpdates, rules }) {
+  const checkUnit = checkUnitWith(known(rules).filter((rule) => rule === attributionRule));
   const root = repositoryRoot(repo);
   const report = { ...emptyReport(), changedFiles: 0, commits: 0, attributionOnly: true };
-  for (const unit of outgoingUnits(root, remote, refUpdates)) addUnit(report, unit, checkAttributionOnly);
+  for (const unit of outgoingUnits(root, remote, refUpdates)) addUnit(report, unit, checkUnit);
   return report;
 }
 
-export function lintMessageFile(path) {
+export function lintMessageFile(path, rules) {
   const report = emptyReport();
-  report.violations = checkMessage(path, readFileSync(path, 'utf8'), { cutAtScissors: true });
+  report.violations = checkMessage(known(rules), path, readFileSync(path, 'utf8'), { cutAtScissors: true });
   return report;
 }

@@ -38,6 +38,10 @@ Config:
   .diff-lint.json at the repo root, read from what is checked: the index for --staged, each commit for
   --range and --pre-push, the working tree for --worktree. Where it is absent there are no allow entries.
 
+Setup:
+  the rules below all run unless a setup lists fewer: lint/setup/index.mjs beside this tool, or the file
+  JSTACK_SETUP names. The README shows one.
+
 Rules:
   terse-comments      an added comment must be one terse line (JS/TS: .js .jsx .ts .tsx .mjs .cjs .mts .cts;
                       Python: .py, needs python on PATH). An added comment passes only if it is:
@@ -126,10 +130,10 @@ function parseArguments(argv) {
   return options;
 }
 
-function lint(options) {
-  if (options.messageFile !== null) return lintMessageFile(options.messageFile);
-  if (options.mode === 'pre-push') return lintPush({ ...options, refUpdates: readFileSync(0, 'utf8') });
-  return lintRepository(options);
+function lint(options, rules) {
+  if (options.messageFile !== null) return lintMessageFile(options.messageFile, rules);
+  if (options.mode === 'pre-push') return lintPush({ ...options, rules, refUpdates: readFileSync(0, 'utf8') });
+  return lintRepository({ ...options, rules });
 }
 
 function logRun(options, report) {
@@ -154,7 +158,7 @@ function logRun(options, report) {
   } catch {}
 }
 
-export function run(argv) {
+export function run(argv, rules) {
   let options;
   try {
     options = parseArguments(argv);
@@ -168,7 +172,7 @@ export function run(argv) {
     return exitClean;
   }
   try {
-    const report = lint(options);
+    const report = lint(options, rules);
     logRun(options, report);
     process.stdout.write(`${options.json ? formatJson(report) : formatText(report)}\n`);
     return report.violations.length > 0 ? exitViolations : exitClean;
