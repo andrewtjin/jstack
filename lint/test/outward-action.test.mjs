@@ -77,7 +77,7 @@ test('a push that cannot be undone is put to the user however git is written', (
     'sync() { git push --force; }',
     'git push --force origin HEAD@{upstream}',
   ];
-  for (const command of pushes) assertAsks(bash(command), /^outward-action: this command overwrites or deletes history on a remote\. .*need your word/, command);
+  for (const command of pushes) assertAsks(bash(command), /^outward-action: this command overwrites or deletes history on a remote\. What cannot be undone on GitHub needs your word\.$/, command);
   for (const command of ['git push --force; if ($?) { echo done }', '& git push --force', 'git -C "C:\\repo\\" push --force', "Set-Content notes.txt @'\nx\n'@; git push --force", "git add -A; git commit -m 'x'; git push --force", 'if ($ok) { git push --force }']) assertAsks(powershell(command), /overwrites or deletes history on a remote/, command);
 });
 
@@ -105,15 +105,19 @@ test('a command that only mentions such a push is let through', () => {
 });
 
 test('opening or merging a pull request is put to the user, and reading one is not', () => {
-  assertAsks(bash('gh pr create --title "Add import" --body "First cut."'), /runs gh pr create\. .*need your word/);
+  assertAsks(bash('gh pr create --title "Add import" --body "First cut."'), /runs gh pr create\. What cannot be undone on GitHub needs your word\.$/);
   assertAsks(bash('gh pr merge 12 --squash'), /runs gh pr merge/);
   assertAsks(bash('git push --force -u origin feat && gh pr create --fill'), /overwrites or deletes history on a remote and runs gh pr create/);
   for (const command of ['gh pr view 12', 'gh pr list', 'gh pr checks 12 --watch', 'gh pr diff 12', 'gh issue list', 'gh api repos/o/r/pulls']) assert.deepEqual(bash(command), allowed, command);
 });
 
 test('publishing a package is put to the user', () => {
-  for (const command of ['npm publish', 'npm publish --access public', 'cd pkg && pnpm publish', 'cargo publish', 'uv publish']) assertAsks(bash(command), /publishes with \w+\. .*need your word/, command);
+  for (const command of ['npm publish', 'npm publish --access public', 'cd pkg && pnpm publish', 'cargo publish', 'uv publish']) assertAsks(bash(command), /publishes with \w+\. Publishing a package needs your word\.$/, command);
   for (const command of ['npm run build', 'npm view left-pad', 'npm pack', 'ls publish', 'grep publish package.json', 'node publish.js']) assert.deepEqual(bash(command), allowed, command);
+});
+
+test('a line two rules ask about is put to the user once, with what each rule needs', () => {
+  assertAsks(bash('git push --force origin main && npm publish'), /^outward-action: this command overwrites or deletes history on a remote and publishes with npm\. What cannot be undone on GitHub needs your word\. Publishing a package needs your word\.$/);
 });
 
 test('starting billable RunPod compute is put to the user', () => {
@@ -249,7 +253,7 @@ test('each way a push can overwrite or delete on a remote is put to the user', (
     'git push origin :refs/tags/v1.0.0',
     'git push --prune origin',
   ];
-  for (const command of pushes) assertAsks(bash(command), /^outward-action: this command overwrites or deletes history on a remote\. What cannot be undone on GitHub.*need your word/, command);
+  for (const command of pushes) assertAsks(bash(command), /^outward-action: this command overwrites or deletes history on a remote\. What cannot be undone on GitHub needs your word\.$/, command);
 });
 
 test('deleting through gh, and changing who can see a repository, are put to the user', () => {

@@ -1,21 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { isAttribution } from './rules/no-ai-attribution.mjs';
-import { hasEmDash } from './rules/no-em-dash.mjs';
+import { ghSubcommand, gitSubcommand, valueOf } from './outward/words.mjs';
 import { programsThatPrintTheirWords, simpleCommands } from './shell-words.mjs';
 
-const rules = {
-  sends: 'What cannot be undone on GitHub, and publishing, need your word.',
-  spends: 'Nothing billable starts without your go for this run; check the hourly price and expected total first.',
-};
-
-const startsCompute = { does: 'starts billable RunPod compute', rule: rules.spends };
+const partsOfARule = ['asks', 'asksOfTool', 'faultInText'];
 
 const wordsBeforeTheProgram = new Set(['rtk', 'proxy', 'timeout', 'time', 'nice', 'nohup', 'command', 'builtin', 'stdbuf', 'env', 'sudo', 'winpty', 'if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{']);
 
 const optionsThatOnlyShow = new Set(['--dry-run', '--help', '-h']);
-
-const gitOptionsWithValue = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env']);
 
 const gitSubcommandsThatWriteText = new Set(['commit', 'tag', 'merge', 'notes']);
 
@@ -23,24 +15,8 @@ const ghGroupsWithText = new Set(['pr', 'issue', 'release']);
 
 const ghVerbsThatWriteText = new Set(['create', 'edit', 'comment', 'review', 'merge', 'close']);
 
-const ghActions = new Set(['pr create', 'pr merge', 'workflow run']);
-
-const ghOptionsWithValue = new Set(['-R', '--repo']);
-
-const pushOptionsThatDestroy = ['force', 'delete', 'mirror', 'prune'];
-
-const ghApiOptionsThatSend = new Set(['-f', '-F', '--field', '--raw-field', '--input']);
-
-const publishers = new Set(['npm', 'pnpm', 'yarn', 'bun', 'cargo', 'uv', 'poetry']);
-
 // A value that keeps doubling would outgrow memory, and no text git or gh sends is this long.
 const longestValueKept = 100_000;
-
-const runpodVerbsThatBill = new Set(['create', 'start', 'resume', 'deploy']);
-
-const runpodToolThatBills = /^mcp__.*runpod.*__(?:create-(?:pod|endpoint|cluster|network-volume|global-volume)|deploy-hub-repo)$/;
-
-const runpodPodAction = /^mcp__.*runpod.*__pod-action$/;
 
 function programName(word) {
   return word.split(/[\\/]/).pop().toLowerCase().replace(/\.(?:exe|cmd|bat)$/, '');
@@ -84,66 +60,6 @@ function invocation(words, variables) {
   return { program: programName(words[index] ?? ''), args, first, second };
 }
 
-function valueOf(args, names) {
-  const named = args.findIndex((arg) => names.includes(arg));
-  if (named !== -1) return args[named + 1];
-  return args.flatMap((arg) => names.filter((name) => name.startsWith('--') && arg.startsWith(`${name}=`)).map((name) => arg.slice(name.length + 1)))[0];
-}
-
-function gitSubcommand(args) {
-  let index = 0;
-  while (index < args.length && args[index].startsWith('-')) index += gitOptionsWithValue.has(args[index]) ? 2 : 1;
-  return args[index];
-}
-
-function ghApiAction(args) {
-  const method = (valueOf(args, ['-X', '--method']) ?? args.map((arg) => /^-X=?(\w+)$/.exec(arg)?.[1]).find(Boolean))?.toUpperCase();
-  if (method === 'DELETE') return 'deletes through gh api';
-  if (!args.some((arg) => /\/pulls(?:\/|$)/.test(arg))) return null;
-  const writes = method === undefined ? args.some((arg) => ghApiOptionsThatSend.has(arg)) : method !== 'GET';
-  return writes ? 'writes a pull request through gh api' : null;
-}
-
-// gh takes the repository before either word, and reads new as create.
-function ghSubcommand(args) {
-  const [group, verb] = args.filter((arg, index) => !arg.startsWith('-') && !ghOptionsWithValue.has(args[index - 1]));
-  return [group, verb === 'new' ? 'create' : verb];
-}
-
-function ghAction({ args }) {
-  const [group, verb] = ghSubcommand(args);
-  if (group === 'api') return ghApiAction(args);
-  if (ghActions.has(`${group} ${verb}`) || verb?.startsWith('delete')) return `runs gh ${group} ${verb}`;
-  if (group !== 'repo') return null;
-  if (verb === 'create' && args.some((arg) => /^--public(?:=true)?$/.test(arg))) return 'creates a public repository';
-  if (verb === 'sync' && args.includes('--force')) return 'overwrites a branch with gh repo sync';
-  return verb === 'edit' && args.some((arg) => arg.startsWith('--visibility')) ? 'changes who can see a repository' : null;
-}
-
-// git takes any unambiguous start of a long option, so --de deletes.
-function isLongOptionThatDestroys(arg) {
-  const name = /^--([\w-]+)/.exec(arg)?.[1];
-  return name !== undefined && (name.startsWith('force') || pushOptionsThatDestroy.some((option) => option.startsWith(name)));
-}
-
-// A push can be undone unless it overwrites or deletes on the remote. What follows -o is a value.
-function overwritesOrDeletes(args) {
-  return args.some((arg) => isLongOptionThatDestroys(arg) || /^-[^-o]*[fd]/.test(arg) || /^[+:]./.test(arg));
-}
-
-function sending(does) {
-  return does === null ? null : { does, rule: rules.sends };
-}
-
-function outwardAction(command) {
-  const { program, args, first, second } = command;
-  if (args.some((arg) => optionsThatOnlyShow.has(arg))) return null;
-  if (program === 'git') return sending(gitSubcommand(args) === 'push' && overwritesOrDeletes(args) ? 'overwrites or deletes history on a remote' : null);
-  if (program === 'gh') return sending(ghAction(command));
-  if (program === 'runpodctl') return runpodVerbsThatBill.has(first) || runpodVerbsThatBill.has(second) ? startsCompute : null;
-  return sending(publishers.has(program) && args.includes('publish') ? `publishes with ${program}` : null);
-}
-
 function writesTextWithGh({ program, args }) {
   const [group, verb] = ghSubcommand(args);
   return program === 'gh' && ghGroupsWithText.has(group) && ghVerbsThatWriteText.has(verb);
@@ -175,39 +91,55 @@ function bodyFileText(command, commands, cwd) {
   }
 }
 
-function faultsOf(command, commands, cwd) {
+function answers(rules, part, ...call) {
+  return rules.map((rule) => rule[part]?.(...call)).filter(Boolean);
+}
+
+function faultsOf(rules, command, commands, cwd) {
   if (!writesText(command)) return [];
   const withGh = writesTextWithGh(command);
   const sent = [command.args.join('\n'), withGh ? bodyFileText(command, commands, cwd) : ''].join('\n');
-  const faults = [];
-  const credit = sent.split('\n').find(isAttribution);
-  if (credit !== undefined) faults.push(`it credits a code-generation tool: "${credit.trim()}". Remove the line instead of rewording it; commits, pull requests, issues and comments carry human authorship only.`);
-  if (withGh && hasEmDash(sent)) faults.push('its text has an em dash. Write a period, a semicolon or a comma instead.');
-  return faults;
+  return answers(rules, 'faultInText', sent, { withGh });
 }
 
 function listed(values) {
   return [...new Set(values)];
 }
 
-function commandVerdict(toolName, text, cwd) {
+function question(call, actions) {
+  return { ask: `outward-action: this ${call} ${listed(actions.map((action) => action.does)).join(' and ')}. ${listed(actions.map((action) => action.rule)).join(' ')}` };
+}
+
+function onlyShows({ args }) {
+  return args.some((arg) => optionsThatOnlyShow.has(arg));
+}
+
+function commandVerdict(rules, toolName, text, cwd) {
   const commandWords = simpleCommands(text, toolName);
   const variables = variablesSetIn(commandWords);
   const commands = commandWords.map((words) => invocation(words, variables));
-  const faults = listed(commands.flatMap((command) => faultsOf(command, commands, cwd)));
+  const faults = listed(commands.flatMap((command) => faultsOf(rules, command, commands, cwd)));
   if (faults.length > 0) return { block: [`outward-action: ${toolName} blocked. The text this command sends with git or gh breaks the rules for what goes out in your name:`, ...faults.map((fault) => `  ${fault}`)].join('\n') };
-  const actions = commands.map(outwardAction).filter(Boolean);
-  if (actions.length === 0) return null;
-  return { ask: `outward-action: this command ${listed(actions.map((action) => action.does)).join(' and ')}. ${listed(actions.map((action) => action.rule)).join(' ')}` };
+  const actions = commands.filter((command) => !onlyShows(command)).flatMap((command) => answers(rules, 'asks', command));
+  return actions.length === 0 ? null : question('command', actions);
 }
 
-function startsRunpodCompute(toolName, input) {
-  return runpodToolThatBills.test(toolName) || (runpodPodAction.test(toolName) && input.body?.action === 'start');
+// A part spelled wrong would make a rule that never answers, so it is refused here.
+function ruleProblem([name, rule]) {
+  const parts = rule !== null && typeof rule === 'object' ? Object.keys(rule) : [];
+  const wellFormed = parts.length > 0 && parts.every((part) => partsOfARule.includes(part) && typeof rule[part] === 'function');
+  return wellFormed ? [] : [`the outward-action rule ${name} must be an object holding one or more of ${partsOfARule.join(', ')}, each a function, and nothing else`];
 }
 
-export function outwardActionVerdict(toolName, toolInput, cwd) {
-  const input = typeof toolInput === 'object' && toolInput !== null ? toolInput : {};
-  if (startsRunpodCompute(toolName, input)) return { ask: `outward-action: this call ${startsCompute.does}. ${startsCompute.rule}` };
-  if ((toolName !== 'Bash' && toolName !== 'PowerShell') || typeof input.command !== 'string') return null;
-  return commandVerdict(toolName, input.command, cwd);
+export function outwardActionCheck(namedRules) {
+  const problems = Object.entries(namedRules).flatMap(ruleProblem);
+  if (problems.length > 0) throw new Error(problems.join('; '));
+  const rules = Object.values(namedRules);
+  return (toolName, toolInput, cwd) => {
+    const input = typeof toolInput === 'object' && toolInput !== null ? toolInput : {};
+    const actions = answers(rules, 'asksOfTool', toolName, input);
+    if (actions.length > 0) return question('call', actions);
+    if ((toolName !== 'Bash' && toolName !== 'PowerShell') || typeof input.command !== 'string') return null;
+    return commandVerdict(rules, toolName, input.command, cwd);
+  };
 }
