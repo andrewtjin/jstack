@@ -54,60 +54,60 @@ function folderWith(t, files) {
   return folder;
 }
 
-test('a push is put to the user however git is written', () => {
+test('a push that cannot be undone is put to the user however git is written', () => {
   const pushes = [
-    'git push',
-    'git push origin main',
-    'cd repo && git push -u origin feat',
-    'git -C ../repo push',
-    'git -c push.default=current push',
-    'git --no-pager -C "C:/All Files/repo" push origin HEAD',
-    'rtk git push',
-    'rtk proxy git push',
-    'timeout 60 git push',
-    'GIT_SSH_COMMAND="ssh -i key" git push',
-    'git add -A && git commit -m "x" && git push',
-    'git fetch\ngit push',
-    '/usr/bin/git push',
-    'git.exe push',
-    'git push 2>&1 | tail -3',
-    'if git diff --quiet; then git push; fi',
-    'echo $(git push)',
-    'echo ${#files[@]}; git push',
-    'sync() { git push; }',
-    'git push origin HEAD@{upstream}',
+    'git push --force',
+    'git push --force origin main',
+    'cd repo && git push --force -u origin feat',
+    'git -C ../repo push --force',
+    'git -c push.default=current push --force',
+    'git --no-pager -C "C:/All Files/repo" push --force origin HEAD',
+    'rtk git push --force',
+    'rtk proxy git push --force',
+    'timeout 60 git push --force',
+    'GIT_SSH_COMMAND="ssh -i key" git push --force',
+    'git add -A && git commit -m "x" && git push --force',
+    'git fetch\ngit push --force',
+    '/usr/bin/git push --force',
+    'git.exe push --force',
+    'git push --force 2>&1 | tail -3',
+    'if git diff --quiet; then git push --force; fi',
+    'echo $(git push --force)',
+    'echo ${#files[@]}; git push --force',
+    'sync() { git push --force; }',
+    'git push --force origin HEAD@{upstream}',
   ];
-  for (const command of pushes) assertAsks(bash(command), /^outward-action: this command pushes to a remote\. .*need your word/, command);
-  for (const command of ['git push; if ($?) { echo done }', '& git push', 'git -C "C:\\repo\\" push', "Set-Content notes.txt @'\nx\n'@; git push", "git add -A; git commit -m 'x'; git push", 'if ($ok) { git push }']) assertAsks(powershell(command), /pushes to a remote/, command);
+  for (const command of pushes) assertAsks(bash(command), /^outward-action: this command overwrites or deletes history on a remote\. .*need your word/, command);
+  for (const command of ['git push --force; if ($?) { echo done }', '& git push --force', 'git -C "C:\\repo\\" push --force', "Set-Content notes.txt @'\nx\n'@; git push --force", "git add -A; git commit -m 'x'; git push --force", 'if ($ok) { git push --force }']) assertAsks(powershell(command), /overwrites or deletes history on a remote/, command);
 });
 
-test('a command that only mentions a push is let through', () => {
+test('a command that only mentions such a push is let through', () => {
   const mentions = [
     'git stash push -m "wip"',
     'git commit -m "push the button"',
-    'git commit -m "fix; git push fails on CI"',
-    "git commit -m 'retry && git push'",
-    'git commit -m "say \\"hi\\"; git push later"',
-    'git commit -m "fit the 5\\" disk; git push later"',
+    'git commit -m "fix; git push --force fails on CI"',
+    "git commit -m 'retry && git push --force'",
+    'git commit -m "say \\"hi\\"; git push --force later"',
+    'git commit -m "fit the 5\\" disk; git push --force later"',
     'git log --grep push',
     'git config push.default current',
-    'echo "git push"',
-    'grep -rn "git push" docs',
-    "cat > deploy.sh <<'EOF'\ngit push origin main\nEOF",
-    'cat <<-EOF > notes.txt\n\tthen run\n\tgit push\n\tEOF',
-    'git commit -m "$(cat <<\'EOF\'\nDocument the release\n\ngit push origin main\nEOF\n)"',
-    '# git push comes later\nls',
+    'echo "git push --force"',
+    'grep -rn "git push --force" docs',
+    "cat > deploy.sh <<'EOF'\ngit push --force origin main\nEOF",
+    'cat <<-EOF > notes.txt\n\tthen run\n\tgit push --force\n\tEOF',
+    'git commit -m "$(cat <<\'EOF\'\nDocument the release\n\ngit push --force origin main\nEOF\n)"',
+    '# git push --force comes later\nls',
   ];
   for (const command of mentions) assert.deepEqual(bash(command), allowed, command);
-  assert.deepEqual(powershell("Set-Content notes.txt @'\nDon't forget:\ngit push origin main\n'@"), allowed);
-  assert.deepEqual(powershell('Set-Content notes.txt @"\nSay "go":\ngit push origin main\n"@'), allowed);
-  assert.deepEqual(powershell('git commit -m "fit the 5`" disk; git push later"'), allowed);
+  assert.deepEqual(powershell("Set-Content notes.txt @'\nDon't forget:\ngit push --force origin main\n'@"), allowed);
+  assert.deepEqual(powershell('Set-Content notes.txt @"\nSay "go":\ngit push --force origin main\n"@'), allowed);
+  assert.deepEqual(powershell('git commit -m "fit the 5`" disk; git push --force later"'), allowed);
 });
 
 test('opening or merging a pull request is put to the user, and reading one is not', () => {
   assertAsks(bash('gh pr create --title "Add import" --body "First cut."'), /runs gh pr create\. .*need your word/);
   assertAsks(bash('gh pr merge 12 --squash'), /runs gh pr merge/);
-  assertAsks(bash('git push -u origin feat && gh pr create --fill'), /pushes to a remote and runs gh pr create/);
+  assertAsks(bash('git push --force -u origin feat && gh pr create --fill'), /overwrites or deletes history on a remote and runs gh pr create/);
   for (const command of ['gh pr view 12', 'gh pr list', 'gh pr checks 12 --watch', 'gh pr diff 12', 'gh issue list', 'gh api repos/o/r/pulls']) assert.deepEqual(bash(command), allowed, command);
 });
 
@@ -188,9 +188,63 @@ test('a body file the same command writes is judged by what the command writes, 
   assertBlocked(bash('echo "It fails \u2014 always." > said.md; gh issue comment 5 -F said.md', folder), /em dash/);
 });
 
+test('an ordinary push passes, since it can be undone', () => {
+  const pushes = [
+    'git push',
+    'git push origin main',
+    'git push -u origin feat',
+    'cd repo && git add -A && git commit -m "x" && git push',
+    'git -C ../repo push origin HEAD',
+    'rtk git push',
+    'git push --tags',
+    'git push origin v1.2.0',
+    'git push --all origin',
+    'git push origin HEAD:refs/heads/feat',
+    'git push -o ci.skip origin main',
+    'git push -q -u origin feat 2>&1 | tail -3',
+  ];
+  for (const command of pushes) assert.deepEqual(bash(command), allowed, command);
+  assert.deepEqual(powershell('git push -u origin feat; if ($?) { echo done }'), allowed);
+});
+
+test('the same options on a git command that is not a push are no action', () => {
+  for (const command of ['git branch -d old-branch', 'git branch -D old-branch', 'git clean -fd', 'git checkout -f main', 'git tag -d v1.0.0', 'git fetch --prune origin', 'git add -f dist', 'git stash push --force']) {
+    assert.deepEqual(bash(command), allowed, command);
+  }
+});
+
+test('each way a push can overwrite or delete on a remote is put to the user', () => {
+  const pushes = [
+    'git push -f',
+    'git push --force origin main',
+    'git push --force-with-lease origin feat',
+    'git push --force-with-lease=feat:abc123 origin feat',
+    'git push --force-if-includes --force-with-lease origin feat',
+    'git push -uf origin feat',
+    'git push origin +main',
+    'git push origin +HEAD:main',
+    'git push --mirror',
+    'git push origin --delete old-branch',
+    'git push -d origin old-branch',
+    'git push origin :old-branch',
+    'git push origin :refs/tags/v1.0.0',
+    'git push --prune origin',
+  ];
+  for (const command of pushes) assertAsks(bash(command), /^outward-action: this command overwrites or deletes history on a remote\. What cannot be undone on GitHub.*need your word/, command);
+});
+
+test('deleting through gh, and changing who can see a repository, are put to the user', () => {
+  for (const command of ['gh repo delete me/skills --yes', 'gh release delete v1.2.0 --yes', 'gh issue delete 5 --yes', 'gh label delete stale', 'gh secret delete NPM_TOKEN']) assertAsks(bash(command), /runs gh \w+ delete/, command);
+  for (const command of ['gh api -X DELETE repos/o/r/git/refs/heads/old', 'gh api -XDELETE repos/o/r/releases/1', 'gh api --method delete repos/o/r/issues/comments/9']) assertAsks(bash(command), /deletes through gh api/, command);
+  assertAsks(bash('gh repo edit me/skills --visibility public --accept-visibility-change-consequences'), /changes who can see a repository/);
+  assertAsks(bash('gh repo edit me/skills --visibility=private'), /changes who can see a repository/);
+  for (const command of ['gh repo create me/skills --private --source . --push', 'gh repo create me/skills', 'gh release create v1.2.0 --notes "First release"', 'gh repo edit me/skills --description "Tools"', 'gh issue create --title Bug --body "It fails."', 'gh label list', 'gh api repos/o/r/releases']) {
+    assert.deepEqual(bash(command), allowed, command);
+  }
+});
+
 test('other ways to publish through gh are put to the user, and reading through gh is not', () => {
-  assertAsks(bash('gh repo create me/skills --public --source . --remote origin --push'), /runs gh repo create/);
-  assertAsks(bash('gh release create v1.2.0 --notes "First release"'), /runs gh release create/);
+  assertAsks(bash('gh repo create me/skills --public --source . --remote origin --push'), /creates a public repository/);
   assertAsks(bash('gh workflow run publish-npm.yml --ref main'), /runs gh workflow run/);
   for (const command of ['gh api repos/o/r/pulls -X POST -f title=Fix -f head=feat -f base=main', 'gh api -X PUT repos/o/r/pulls/12/merge', 'gh api --method=POST repos/o/r/pulls -f title=Fix', 'gh api repos/o/r/pulls -f title=Fix -f head=feat']) {
     assertAsks(bash(command), /writes a pull request through gh api/, command);
@@ -200,18 +254,18 @@ test('other ways to publish through gh are put to the user, and reading through 
 
 test('a publish is seen past an option that takes a value, and a dry run or a help page is not an action', () => {
   for (const command of ['pnpm --filter @me/core publish', 'npm -w packages/core publish', 'yarn npm publish', 'poetry publish --build']) assertAsks(bash(command), /publishes with \w+/, command);
-  for (const command of ['git push --dry-run origin main', 'git push --help', 'npm publish --dry-run', 'runpodctl pod create --help', 'gh pr create -h']) assert.deepEqual(bash(command), allowed, command);
+  for (const command of ['git push --force --dry-run origin main', 'git push --force --help', 'npm publish --dry-run', 'runpodctl pod create --help', 'gh pr create -h']) assert.deepEqual(bash(command), allowed, command);
 });
 
 test('a comment is not read as words, so a quote mark in one hides nothing', () => {
-  assertAsks(bash("# don't forget CI\ngit push origin main\necho 'done'"), /pushes to a remote/);
-  assertAsks(powershell("# Andrew's branch\ngit push origin main\nWrite-Host 'ok'"), /pushes to a remote/);
-  assertAsks(bash('git push origin feat#2'), /pushes to a remote/);
-  assert.deepEqual(bash('ls # then git push; npm publish'), allowed);
+  assertAsks(bash("# don't forget CI\ngit push --force origin main\necho 'done'"), /overwrites or deletes history on a remote/);
+  assertAsks(powershell("# Andrew's branch\ngit push --force origin main\nWrite-Host 'ok'"), /overwrites or deletes history on a remote/);
+  assertAsks(bash('git push --force origin feat#2'), /overwrites or deletes history on a remote/);
+  assert.deepEqual(bash('ls # then git push --force; npm publish'), allowed);
 });
 
 test('a doubled backslash inside double quotes does not reopen the quote', () => {
-  assert.deepEqual(bash('ls "C:\\\\Users\\\\" && echo "git push; npm publish"'), allowed);
+  assert.deepEqual(bash('ls "C:\\\\Users\\\\" && echo "git push --force; npm publish"'), allowed);
 });
 
 test('a long command full of shift operators or with a huge heredoc word is read quickly', () => {
@@ -223,33 +277,33 @@ test('a long command full of shift operators or with a huge heredoc word is read
 });
 
 test('a fault in the text blocks before the action is asked about', () => {
-  assertBlocked(bash(`git commit -m "x" -m "${trailer}" && git push`), /credits a code-generation tool/);
+  assertBlocked(bash(`git commit -m "x" -m "${trailer}" && git push --force`), /credits a code-generation tool/);
 });
 
 test('other tools and ordinary commands pass untouched', () => {
   for (const command of ['ls -la', 'npm test', 'git status', 'git commit -m "Add import"', 'gh pr comment 3 --body "Fixed in the last commit."', '']) assert.deepEqual(bash(command), allowed, command);
-  assert.deepEqual(hook('Read', { file_path: 'git push' }), allowed);
+  assert.deepEqual(hook('Read', { file_path: 'git push --force' }), allowed);
   assert.deepEqual(hook('Bash', {}), allowed);
   assert.deepEqual(hook('Bash', undefined), allowed);
   assert.deepEqual(hook('mcp__github__create_pull_request', { title: 'x' }), allowed);
 });
 
 test('text the parser cannot make sense of is never a tooling fault', () => {
-  for (const command of ['git commit -m "unterminated && git push', "echo 'open", 'cat <<EOF\nno end', '((((', '"', 'git', 'git -C', '=x git push']) {
+  for (const command of ['git commit -m "unterminated && git push --force', "echo 'open", 'cat <<EOF\nno end', '((((', '"', 'git', 'git -C', '=x git push --force']) {
     assert.doesNotMatch(bash(command).stderr, /tooling fault/, command);
     assert.doesNotMatch(powershell(command).stderr, /tooling fault/, command);
   }
 });
 
 test('an action whose output is captured is still put to the user', () => {
-  const captured = ['url="$(gh pr create --fill)"', 'out="$(git push origin main 2>&1)"; echo "$out"', 'url=$(gh pr create --fill)', 'echo "pushed: $(git push)"', 'echo "$(date): $(git push 2>&1 | tail -1)"', 'out="$( (cd sub && ls) ; git push)"', 'git push origin "$(git branch --show-current'];
-  for (const command of captured) assertAsks(bash(command), /pushes to a remote|runs gh pr create/, command);
-  for (const command of ['$url = gh pr create --fill', '$out = git push origin main 2>&1', '"result: $(git push)"', '1..3 | ForEach-Object { git push }']) {
-    assertAsks(powershell(command), /pushes to a remote|runs gh pr create/, command);
+  const captured = ['url="$(gh pr create --fill)"', 'out="$(git push --force origin main 2>&1)"; echo "$out"', 'url=$(gh pr create --fill)', 'echo "pushed: $(git push --force)"', 'echo "$(date): $(git push --force 2>&1 | tail -1)"', 'out="$( (cd sub && ls) ; git push --force)"', 'git push --force origin "$(git branch --show-current'];
+  for (const command of captured) assertAsks(bash(command), /overwrites or deletes history on a remote|runs gh pr create/, command);
+  for (const command of ['$url = gh pr create --fill', '$out = git push --force origin main 2>&1', '"result: $(git push --force)"', '1..3 | ForEach-Object { git push --force }']) {
+    assertAsks(powershell(command), /overwrites or deletes history on a remote|runs gh pr create/, command);
   }
   assertBlocked(powershell(`$url = gh pr create --title "Fix" --body "${generatedWith}"`), /credits a code-generation tool/);
   assertBlocked(powershell(`$null = git commit -m "Fix" -m "${trailer}"`), /credits a code-generation tool/);
-  for (const command of ['echo "\\$(git push) is how it goes out"', "echo '$(git push)'", 'echo "$(git status --short)"']) assert.deepEqual(bash(command), allowed, command);
+  for (const command of ['echo "\\$(git push --force) is how it goes out"', "echo '$(git push --force)'", 'echo "$(git status --short)"']) assert.deepEqual(bash(command), allowed, command);
 });
 
 test('a command that removes the fault from text it reads is let through', (t) => {
@@ -319,37 +373,37 @@ test('a publish is seen wherever the word falls among the options', () => {
 
 test('every word that can stand before a program is read past', () => {
   const pushes = [
-    'time git push',
-    'nice git push',
-    'nohup git push',
-    'command git push',
-    'builtin command git push',
-    'stdbuf -oL git push',
-    'env GIT_TRACE=1 git push',
-    'sudo git push',
-    'winpty git push',
-    'if git push; then echo ok; fi',
-    'if ok; then ls; else git push; fi',
-    'if a; then ls; elif git push; then ls; fi',
-    'for r in a b; do git push $r; done',
-    'while git push; do sleep 1; done',
-    'until git push; do sleep 5; done',
-    'ok || ! git push',
+    'time git push --force',
+    'nice git push --force',
+    'nohup git push --force',
+    'command git push --force',
+    'builtin command git push --force',
+    'stdbuf -oL git push --force',
+    'env GIT_TRACE=1 git push --force',
+    'sudo git push --force',
+    'winpty git push --force',
+    'if git push --force; then echo ok; fi',
+    'if ok; then ls; else git push --force; fi',
+    'if a; then ls; elif git push --force; then ls; fi',
+    'for r in a b; do git push --force $r; done',
+    'while git push --force; do sleep 1; done',
+    'until git push --force; do sleep 5; done',
+    'ok || ! git push --force',
   ];
-  for (const command of pushes) assertAsks(bash(command), /pushes to a remote/, command);
+  for (const command of pushes) assertAsks(bash(command), /overwrites or deletes history on a remote/, command);
 });
 
 test('a quote mark the shell takes literally opens no quote', () => {
-  assertAsks(bash('echo \\"note; git push'), /pushes to a remote/);
+  assertAsks(bash('echo \\"note; git push --force'), /overwrites or deletes history on a remote/);
   assert.deepEqual(bash('grep -c foo\\|bar notes.txt'), allowed);
 });
 
 test('a heredoc is closed where the shell closes it', () => {
-  assertAsks(bash('cat <<EOF > empty.txt\nEOF\ngit push\nEOF'), /pushes to a remote/);
-  for (const command of ['cat <<\\EOF > notes.txt\ngit push\nEOF', 'cat <<END-NOTES > notes.txt\ngit push\nEND-NOTES']) assert.deepEqual(bash(command), allowed, command);
-  assertAsks(bash('cat <<< "END"\ngit push\nEND'), /pushes to a remote/);
+  assertAsks(bash('cat <<EOF > empty.txt\nEOF\ngit push --force\nEOF'), /overwrites or deletes history on a remote/);
+  for (const command of ['cat <<\\EOF > notes.txt\ngit push --force\nEOF', 'cat <<END-NOTES > notes.txt\ngit push --force\nEND-NOTES']) assert.deepEqual(bash(command), allowed, command);
+  assertAsks(bash('cat <<< "END"\ngit push --force\nEND'), /overwrites or deletes history on a remote/);
   assertBlocked(powershell(`gh pr edit 3 --body @'\r\nBody.\r\n\r\n${generatedWith}\r\n'@`), /credits a code-generation tool/);
-  assert.deepEqual(powershell("Set-Content notes.txt @'\r\nDon't forget:\r\ngit push origin main\r\n'@\r\n"), allowed);
+  assert.deepEqual(powershell("Set-Content notes.txt @'\r\nDon't forget:\r\ngit push --force origin main\r\n'@\r\n"), allowed);
 });
 
 test('the marks the parser uses for carried text mean nothing when the command holds them', () => {

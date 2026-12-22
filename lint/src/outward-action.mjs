@@ -5,7 +5,7 @@ import { hasEmDash } from './rules/no-em-dash.mjs';
 import { programsThatPrintTheirWords, simpleCommands } from './shell-words.mjs';
 
 const rules = {
-  sends: 'Pushes, pull requests, merges and publishing need your word.',
+  sends: 'What cannot be undone on GitHub, and publishing, need your word.',
   spends: 'Nothing billable starts without your go for this run; check the hourly price and expected total first.',
 };
 
@@ -23,7 +23,7 @@ const ghGroupsWithText = new Set(['pr', 'issue', 'release']);
 
 const ghVerbsThatWriteText = new Set(['create', 'edit', 'comment', 'review', 'merge', 'close']);
 
-const ghActions = new Set(['pr create', 'pr merge', 'repo create', 'release create', 'workflow run']);
+const ghActions = new Set(['pr create', 'pr merge', 'workflow run']);
 
 const ghApiOptionsThatSend = new Set(['-f', '-F', '--field', '--raw-field', '--input']);
 
@@ -92,15 +92,24 @@ function gitSubcommand(args) {
   return args[index];
 }
 
-function ghApiWritesAPullRequest(args) {
-  if (!args.some((arg) => /\/pulls(?:\/|$)/.test(arg))) return false;
-  const method = valueOf(args, ['-X', '--method']) ?? args.find((arg) => /^-X\w/.test(arg))?.slice(2);
-  return method === undefined ? args.some((arg) => ghApiOptionsThatSend.has(arg)) : method.toUpperCase() !== 'GET';
+function ghApiAction(args) {
+  const method = (valueOf(args, ['-X', '--method']) ?? args.find((arg) => /^-X\w/.test(arg))?.slice(2))?.toUpperCase();
+  if (method === 'DELETE') return 'deletes through gh api';
+  if (!args.some((arg) => /\/pulls(?:\/|$)/.test(arg))) return null;
+  const writes = method === undefined ? args.some((arg) => ghApiOptionsThatSend.has(arg)) : method !== 'GET';
+  return writes ? 'writes a pull request through gh api' : null;
 }
 
 function ghAction({ args, first, second }) {
-  if (ghActions.has(`${first} ${second}`)) return `runs gh ${first} ${second}`;
-  return first === 'api' && ghApiWritesAPullRequest(args) ? 'writes a pull request through gh api' : null;
+  if (first === 'api') return ghApiAction(args);
+  if (ghActions.has(`${first} ${second}`) || second === 'delete') return `runs gh ${first} ${second}`;
+  if (first === 'repo' && second === 'create' && args.includes('--public')) return 'creates a public repository';
+  return first === 'repo' && second === 'edit' && args.some((arg) => arg.startsWith('--visibility')) ? 'changes who can see a repository' : null;
+}
+
+// A push can be undone unless it overwrites or deletes what the remote holds.
+function overwritesOrDeletes(args) {
+  return args.some((arg) => /^--(?:force|mirror|delete|prune)/.test(arg) || /^-\w*[fd]/.test(arg) || /^[+:]./.test(arg));
 }
 
 function sending(does) {
@@ -110,7 +119,7 @@ function sending(does) {
 function outwardAction(command) {
   const { program, args, first, second } = command;
   if (args.some((arg) => optionsThatOnlyShow.has(arg))) return null;
-  if (program === 'git') return sending(gitSubcommand(args) === 'push' ? 'pushes to a remote' : null);
+  if (program === 'git') return sending(gitSubcommand(args) === 'push' && overwritesOrDeletes(args) ? 'overwrites or deletes history on a remote' : null);
   if (program === 'gh') return sending(ghAction(command));
   if (program === 'runpodctl') return runpodVerbsThatBill.has(first) || runpodVerbsThatBill.has(second) ? startsCompute : null;
   return sending(publishers.has(program) && args.includes('publish') ? `publishes with ${program}` : null);
