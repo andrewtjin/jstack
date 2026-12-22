@@ -92,6 +92,7 @@ test('an agent on fable is not blocked but put to the user, since each fable run
   for (const model of ['fable', 'fable[1m]', 'claude-fable-5-2']) assertAsks(hook('Agent', { prompt: 'p', model }), /Agent would start an agent on fable.*usage cap.*your go for this run/);
   assertAsks(workflow("await agent('a', { model: 'sonnet' })\nawait agent('b', { model: 'fable' })"), /Workflow would start an agent on fable \(line 2, column 7\)/);
   assertAsks(workflow("await agent('p', { model: hard ? 'fable' : 'sonnet' })"), /line 1, column 7/);
+  assertAsks(workflow("await agent('p', { model: hard ? 'sonnet' : 'fable' })"), /line 1, column 7/);
   assertAsks(workflow("const TOP = 'claude-fable-5-2'\nawait agent('p', { model: TOP })"), /line 2, column 7/);
 });
 

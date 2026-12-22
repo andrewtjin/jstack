@@ -13,7 +13,7 @@ const date = /(?<![\w/.])(?:(?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])(?:\/\d{
 
 const dateAdvice = 'A skill states the rule and its reason, not who said it or when. Cut the date and the name beside it; if the history matters, keep it in the frontmatter metadata or in a file under references/. Write a fraction in words.';
 
-const modelVersion = /\bclaude-(?:haiku|sonnet|opus|fable)-\d[\w.-]*/g;
+const modelVersion = /\bclaude-(?:haiku|sonnet|opus|fable)-\d(?:[.-]?\w)*/g;
 
 const versionAdvice = "A skill names the tier ('haiku', 'sonnet', 'opus'), not the version, so it stays right when a model ships.";
 

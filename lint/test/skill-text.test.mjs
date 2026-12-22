@@ -90,6 +90,7 @@ test('an edit that adds a model version is blocked wherever it sits, and told to
 test('a tier name, and a version the file already has, are allowed', () => {
   assert.deepEqual(edit(`${frontmatter}Draft on the workhorse.\n`, 'the workhorse', '`opus`, never on fable'), allowed);
   assert.deepEqual(edit(`${frontmatter}Draft on \`claude-opus-5-5\`. Keep it.\n`, 'Keep it.', 'Keep it short.'), allowed);
+  assert.deepEqual(edit(`${frontmatter}Use claude-opus-5-5 for the judge.\n`, 'Use claude-opus-5-5 for the judge.', 'The judge runs on claude-opus-5-5.'), allowed);
 });
 
 test('an edit that grows a file past the word limit is blocked, with both counts in the message', () => {

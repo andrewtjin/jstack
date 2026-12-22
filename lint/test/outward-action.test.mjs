@@ -73,9 +73,12 @@ test('a push is put to the user however git is written', () => {
     'git push 2>&1 | tail -3',
     'if git diff --quiet; then git push; fi',
     'echo $(git push)',
+    'echo ${#files[@]}; git push',
+    'sync() { git push; }',
+    'git push origin HEAD@{upstream}',
   ];
   for (const command of pushes) assertAsks(bash(command), /^outward-action: this command pushes to a remote\. .*need your word/, command);
-  for (const command of ['git push; if ($?) { echo done }', '& git push', 'git -C "C:\\repo\\" push', "git add -A; git commit -m 'x'; git push", 'if ($ok) { git push }']) assertAsks(powershell(command), /pushes to a remote/, command);
+  for (const command of ['git push; if ($?) { echo done }', '& git push', 'git -C "C:\\repo\\" push', "Set-Content notes.txt @'\nx\n'@; git push", "git add -A; git commit -m 'x'; git push", 'if ($ok) { git push }']) assertAsks(powershell(command), /pushes to a remote/, command);
 });
 
 test('a command that only mentions a push is let through', () => {
@@ -156,6 +159,65 @@ test('a body file a gh command sends is read and judged like inline text', (t) =
   assertBlocked(bash('gh issue comment 5 -F dash.md', folder), /em dash/);
   assertAsks(bash('gh pr create --title "Add import" --body-file clean.md', folder), /runs gh pr create/);
   assert.deepEqual(bash('gh issue comment 5 --body-file missing.md', folder), allowed);
+});
+
+test('only the text the git or gh command itself sends is judged', (t) => {
+  const folder = folderWith(t, { 'body.md': 'Summary.\n' });
+  const beside = [
+    `git commit -q -m "Add the importer" && git log -1 --format=%B | grep -ciE 'co-authored|generated with|claude|anthropic' || echo clean`,
+    `git tag -l && git log --format=%B | grep -icE 'claude|co-authored|generated with|anthropic'`,
+    `grep -ciE 'co-authored|generated with|anthropic|\u2014' body.md; gh pr edit 3 --body-file body.md`,
+    'git commit -m "Fix the cache \u2014 key on org" && gh pr comment 3 --body "@greptile-apps review"',
+    `cat > fixture.txt <<'EOF'\n${trailer}\nEOF\ngit add -A && git commit -m "Add the fixture"`,
+  ];
+  for (const command of beside) assert.deepEqual(bash(command, folder), allowed, command);
+  assertAsks(bash('if [ "$state" = CLEAN ]; then gh pr merge 12 --auto --squash; else echo "HOLD \u2014 not green yet"; fi'), /runs gh pr merge/);
+});
+
+test('text a heredoc carries into a git or gh command is judged as what that command sends', () => {
+  assertBlocked(bash(`gh pr create --title "Fix" --body "$(cat <<'EOF'\nIt fails \u2014 always.\nEOF\n)"`), /em dash/);
+  assertBlocked(bash(`git commit -F - <<'EOF'\nAdd import\n\n${trailer}\nEOF`), /credits a code-generation tool: "Co-Authored-By/);
+  assertBlocked(powershell(`gh issue comment 5 --body @"\nIt fails \u2014 always.\n"@; Write-Host done`), /em dash/);
+});
+
+test('a body file the same command writes is judged by what the command writes, not by what is on disk', (t) => {
+  const folder = folderWith(t, { 'pr-body.md': 'Summary.\n\nIt fails \u2014 always.\n' });
+  assertAsks(bash(`cat > pr-body.md <<'EOF'\nSummary. It fails, always.\nEOF\ngh pr create --title "Fix" --body-file pr-body.md`, folder), /runs gh pr create/);
+  assertBlocked(bash(`cat > new-body.md <<'EOF'\nSummary.\n\n${generatedWith}\nEOF\ngh pr create --title "Fix" --body-file new-body.md`, folder), /credits a code-generation tool/);
+});
+
+test('other ways to publish through gh are put to the user, and reading through gh is not', () => {
+  assertAsks(bash('gh repo create me/skills --public --source . --remote origin --push'), /runs gh repo create/);
+  assertAsks(bash('gh release create v1.2.0 --notes "First release"'), /runs gh release create/);
+  assertAsks(bash('gh workflow run publish-npm.yml --ref main'), /runs gh workflow run/);
+  for (const command of ['gh api repos/o/r/pulls -X POST -f title=Fix -f head=feat -f base=main', 'gh api -X PUT repos/o/r/pulls/12/merge', 'gh api --method=POST repos/o/r/pulls -f title=Fix', 'gh api repos/o/r/pulls -f title=Fix -f head=feat']) {
+    assertAsks(bash(command), /writes a pull request through gh api/, command);
+  }
+  for (const command of ['gh api repos/o/r/pulls/12/comments', 'gh api -X GET repos/o/r/pulls -f state=open', 'gh api repos/o/r/issues -f title=Bug', 'gh workflow list', 'gh release view v1.2.0', 'gh repo view me/skills']) assert.deepEqual(bash(command), allowed, command);
+});
+
+test('a publish is seen past an option that takes a value, and a dry run or a help page is not an action', () => {
+  for (const command of ['pnpm --filter @me/core publish', 'npm -w packages/core publish', 'yarn npm publish', 'poetry publish --build']) assertAsks(bash(command), /publishes with \w+/, command);
+  for (const command of ['git push --dry-run origin main', 'git push --help', 'npm publish --dry-run', 'runpodctl pod create --help', 'gh pr create -h']) assert.deepEqual(bash(command), allowed, command);
+});
+
+test('a comment is not read as words, so a quote mark in one hides nothing', () => {
+  assertAsks(bash("# don't forget CI\ngit push origin main\necho 'done'"), /pushes to a remote/);
+  assertAsks(powershell("# Andrew's branch\ngit push origin main\nWrite-Host 'ok'"), /pushes to a remote/);
+  assertAsks(bash('git push origin feat#2'), /pushes to a remote/);
+  assert.deepEqual(bash('ls # then git push; npm publish'), allowed);
+});
+
+test('a doubled backslash inside double quotes does not reopen the quote', () => {
+  assert.deepEqual(bash('ls "C:\\\\Users\\\\" && echo "git push; npm publish"'), allowed);
+});
+
+test('a long command full of shift operators or with a huge heredoc word is read quickly', () => {
+  for (const command of ['v = x << y\n'.repeat(18000), `cat <<${'a'.repeat(200000)}`, `echo @'\n`.repeat(18000)]) {
+    const started = Date.now();
+    assert.doesNotMatch(bash(command).stderr, /tooling fault/);
+    assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
+  }
 });
 
 test('a fault in the text blocks before the action is asked about', () => {
