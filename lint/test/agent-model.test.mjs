@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const hookPath = fileURLToPath(new URL('../bin/agent-model-hook.mjs', import.meta.url));
 
-const noTiers = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^ANTHROPIC_DEFAULT_\w+_MODEL$/.test(name)));
+const noTiers = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^ANTHROPIC_DEFAULT_\w+_MODEL$/.test(name))), JSTACK_SETUP: '' };
 
 const tiers = { ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-5', ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-5-5' };
 

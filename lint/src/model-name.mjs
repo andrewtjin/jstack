@@ -8,8 +8,8 @@ export function isModelName(value) {
   return typeof value === 'string' && modelName.test(value);
 }
 
-export function runsOnFable(name) {
-  return /^(?:fable|claude-fable-)/.test(name);
+export function tierOf(name) {
+  return name.match(/^(?:claude-)?(haiku|sonnet|opus|fable)\b/)?.[1];
 }
 
 export function modelNameProblem(value) {

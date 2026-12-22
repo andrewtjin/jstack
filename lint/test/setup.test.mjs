@@ -161,3 +161,24 @@ test('a setup that names a rule the linter does not have is an error, not a rule
   assert.match(stderr, /the setup lists no-tabs, no-emdash, which this linter does not have; its rules are terse-comments, no-ai-attribution, no-new-markdown, no-empty-files, no-stray-bytes, no-em-dash/);
   assert.equal(lint(['--worktree', '--repo', repo.root], setupFile(t, "export default (core) => ({ ...core, diffLint: 'no-em-dash' });\n")).code, 2);
 });
+
+const agentHook = join('bin', 'agent-model-hook.mjs');
+
+function agentOn(model, setup) {
+  return hook('Agent', { prompt: 'p', model }, { setup, bin: agentHook });
+}
+
+test('a setup chooses which models need a go for each run', (t) => {
+  assertAsks(agentOn('fable', coreOnly), /Agent would start an agent on fable \(model: 'fable'\)/);
+  assert.deepEqual(agentOn('opus', coreOnly), allowed);
+  const none = setupFile(t, 'export default (core) => ({ ...core, modelsThatNeedAGo: [] });\n');
+  assert.deepEqual(agentOn('fable', none), allowed);
+  const both = setupFile(t, "export default (core) => ({ ...core, modelsThatNeedAGo: [...core.modelsThatNeedAGo, 'opus'] });\n");
+  for (const model of ['opus', 'opus[1m]', 'claude-opus-5-5', 'fable']) assertAsks(agentOn(model, both), /Agent would start an agent on fable or opus \(model: '[\w[\]-]+'\)\. .*your go for this run/);
+  assert.deepEqual(agentOn('sonnet', both), allowed);
+  const script = "await agent('a', { model: 'sonnet' })\nawait agent('b', { model: 'opus' })";
+  assertAsks(hook('Workflow', { script }, { setup: both, bin: agentHook }), /Workflow would start an agent on fable or opus \(line 2, column 7\)/);
+  assert.deepEqual(hook('Workflow', { script }, { setup: coreOnly, bin: agentHook }), allowed);
+  assertBlocks(hook('Agent', { prompt: 'p' }, { setup: none, bin: agentHook }), /the call sets no model/);
+  assertBlocks(agentOn('sonnet', setupFile(t, "export default (core) => ({ ...core, modelsThatNeedAGo: 'fable' });\n")), /the setup must give modelsThatNeedAGo as a list of tiers/);
+});

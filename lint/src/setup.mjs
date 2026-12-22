@@ -8,6 +8,7 @@ import { noAttributionInSentText, noEmDashInGitHubText } from './outward/sent-te
 
 export const core = {
   diffLint: ['terse-comments', 'no-ai-attribution', 'no-new-markdown', 'no-empty-files', 'no-stray-bytes', 'no-em-dash'],
+  modelsThatNeedAGo: ['fable'],
   outwardAction: { irreversibleOnGitHub, packagePublish, billableRunpod, noAttributionInSentText, noEmDashInGitHubText },
 };
 

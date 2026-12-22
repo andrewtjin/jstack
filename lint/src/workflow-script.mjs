@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { isModelName, modelNameProblem, runsOnFable } from './model-name.mjs';
+import { isModelName, modelNameProblem } from './model-name.mjs';
 
 const notFixed = "the model is not fixed; write it in the call as a model name in quotes, a top-level const set to one, or a choice between those, such as model: hard ? 'opus' : 'sonnet'";
 
@@ -83,11 +83,11 @@ function isValueReference(identifier) {
   return parent.propertyName !== identifier && parent.label !== identifier;
 }
 
-export function scriptFindings(text) {
+export function scriptFindings(text, needsAGo) {
   const source = ts.createSourceFile('workflow.js', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const scope = { constants: topLevelModelConstants(source), declarations: declarationCounts(source) };
   const problems = [];
-  const onFable = [];
+  const needingAGo = [];
   const placeOf = (node) => {
     const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
     return `line ${line + 1}, column ${character + 1}`;
@@ -97,12 +97,12 @@ export function scriptFindings(text) {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && startersOfAgents.has(node.expression.text)) {
       const { problem, names } = node.expression.text === 'agent' ? modelsOfAgent(node.arguments[1], scope) : unmodelled('workflow() starts agents from a script that cannot be read here; write its agent() calls into this script');
       if (problem) report(node, problem);
-      else if (names.some(runsOnFable)) onFable.push(placeOf(node));
+      else if (names.some(needsAGo)) needingAGo.push(placeOf(node));
     } else if (ts.isIdentifier(node) && startersOfAgents.has(node.text) && !scope.declarations.has(node.text) && !isCalledDirectly(node) && isValueReference(node)) {
       report(node, `${node.text} is handed on instead of called, so the agents it starts cannot be checked; call ${node.text}() directly`);
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return { problems, onFable };
+  return { problems, needingAGo };
 }
