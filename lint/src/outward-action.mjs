@@ -25,6 +25,10 @@ const ghVerbsThatWriteText = new Set(['create', 'edit', 'comment', 'review', 'me
 
 const ghActions = new Set(['pr create', 'pr merge', 'workflow run']);
 
+const ghOptionsWithValue = new Set(['-R', '--repo']);
+
+const pushOptionsThatDestroy = ['force', 'delete', 'mirror', 'prune'];
+
 const ghApiOptionsThatSend = new Set(['-f', '-F', '--field', '--raw-field', '--input']);
 
 const publishers = new Set(['npm', 'pnpm', 'yarn', 'bun', 'cargo', 'uv', 'poetry']);
@@ -93,23 +97,38 @@ function gitSubcommand(args) {
 }
 
 function ghApiAction(args) {
-  const method = (valueOf(args, ['-X', '--method']) ?? args.find((arg) => /^-X\w/.test(arg))?.slice(2))?.toUpperCase();
+  const method = (valueOf(args, ['-X', '--method']) ?? args.map((arg) => /^-X=?(\w+)$/.exec(arg)?.[1]).find(Boolean))?.toUpperCase();
   if (method === 'DELETE') return 'deletes through gh api';
   if (!args.some((arg) => /\/pulls(?:\/|$)/.test(arg))) return null;
   const writes = method === undefined ? args.some((arg) => ghApiOptionsThatSend.has(arg)) : method !== 'GET';
   return writes ? 'writes a pull request through gh api' : null;
 }
 
-function ghAction({ args, first, second }) {
-  if (first === 'api') return ghApiAction(args);
-  if (ghActions.has(`${first} ${second}`) || second === 'delete') return `runs gh ${first} ${second}`;
-  if (first === 'repo' && second === 'create' && args.includes('--public')) return 'creates a public repository';
-  return first === 'repo' && second === 'edit' && args.some((arg) => arg.startsWith('--visibility')) ? 'changes who can see a repository' : null;
+// gh takes the repository before either word, and reads new as create.
+function ghSubcommand(args) {
+  const [group, verb] = args.filter((arg, index) => !arg.startsWith('-') && !ghOptionsWithValue.has(args[index - 1]));
+  return [group, verb === 'new' ? 'create' : verb];
 }
 
-// A push can be undone unless it overwrites or deletes what the remote holds.
+function ghAction({ args }) {
+  const [group, verb] = ghSubcommand(args);
+  if (group === 'api') return ghApiAction(args);
+  if (ghActions.has(`${group} ${verb}`) || verb?.startsWith('delete')) return `runs gh ${group} ${verb}`;
+  if (group !== 'repo') return null;
+  if (verb === 'create' && args.some((arg) => /^--public(?:=true)?$/.test(arg))) return 'creates a public repository';
+  if (verb === 'sync' && args.includes('--force')) return 'overwrites a branch with gh repo sync';
+  return verb === 'edit' && args.some((arg) => arg.startsWith('--visibility')) ? 'changes who can see a repository' : null;
+}
+
+// git takes any unambiguous start of a long option, so --de deletes.
+function isLongOptionThatDestroys(arg) {
+  const name = /^--([\w-]+)/.exec(arg)?.[1];
+  return name !== undefined && (name.startsWith('force') || pushOptionsThatDestroy.some((option) => option.startsWith(name)));
+}
+
+// A push can be undone unless it overwrites or deletes on the remote. What follows -o is a value.
 function overwritesOrDeletes(args) {
-  return args.some((arg) => /^--(?:force|mirror|delete|prune)/.test(arg) || /^-\w*[fd]/.test(arg) || /^[+:]./.test(arg));
+  return args.some((arg) => isLongOptionThatDestroys(arg) || /^-[^-o]*[fd]/.test(arg) || /^[+:]./.test(arg));
 }
 
 function sending(does) {
@@ -125,8 +144,9 @@ function outwardAction(command) {
   return sending(publishers.has(program) && args.includes('publish') ? `publishes with ${program}` : null);
 }
 
-function writesTextWithGh({ program, first, second }) {
-  return program === 'gh' && ghGroupsWithText.has(first) && ghVerbsThatWriteText.has(second);
+function writesTextWithGh({ program, args }) {
+  const [group, verb] = ghSubcommand(args);
+  return program === 'gh' && ghGroupsWithText.has(group) && ghVerbsThatWriteText.has(verb);
 }
 
 function writesText(command) {

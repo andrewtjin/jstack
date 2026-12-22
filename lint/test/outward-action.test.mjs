@@ -207,6 +207,25 @@ test('an ordinary push passes, since it can be undone', () => {
   assert.deepEqual(powershell('git push -u origin feat; if ($?) { echo done }'), allowed);
 });
 
+test('a long option cut short the way git allows still counts, and a push option stuck to -o does not', () => {
+  for (const command of ['git push --de origin feat', 'git push --dele origin feat', 'git push --mir origin', 'git push --pru origin', 'git push --force-w origin feat']) {
+    assertAsks(bash(command), /overwrites or deletes history on a remote/, command);
+  }
+  const ordinary = ['git push -odeploy origin main', 'git push --porcelain origin main', 'git push --progress', 'git push --follow-tags', 'git push --push-option=ci.skip', 'git push --no-verify', 'git push --no-force origin main'];
+  for (const command of ordinary) assert.deepEqual(bash(command), allowed, command);
+});
+
+test('a gh command is recognised under its other name and with the repository named first', () => {
+  for (const command of ['gh pr new --fill', 'gh -R o/r pr merge 3', 'gh pr -R o/r create --fill', 'gh pr --repo o/r merge 3']) assertAsks(bash(command), /runs gh pr (?:create|merge)/, command);
+  assertAsks(bash('gh issue -R o/r delete 5 --yes'), /runs gh issue delete/);
+  assertAsks(bash('gh release delete-asset v1.2.0 tool.zip'), /runs gh release delete-asset/);
+  for (const command of ['gh repo new me/skills --public', 'gh repo create me/skills --public=true']) assertAsks(bash(command), /creates a public repository/, command);
+  assertAsks(bash('gh api -X=DELETE repos/o/r/git/refs/heads/old'), /deletes through gh api/);
+  assertAsks(bash('gh repo sync me/fork --force'), /overwrites a branch with gh repo sync/);
+  assertBlocked(bash('gh pr -R o/r comment 3 --body "Generated with Claude Code"'), /credits a code-generation tool/);
+  for (const command of ['gh pr -R o/r view 3', 'gh repo sync me/fork', 'gh repo create me/skills --public=false', 'gh issue list --label delete']) assert.deepEqual(bash(command), allowed, command);
+});
+
 test('the same options on a git command that is not a push are no action', () => {
   for (const command of ['git branch -d old-branch', 'git branch -D old-branch', 'git clean -fd', 'git checkout -f main', 'git tag -d v1.0.0', 'git fetch --prune origin', 'git add -f dist', 'git stash push --force']) {
     assert.deepEqual(bash(command), allowed, command);
