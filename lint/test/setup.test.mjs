@@ -13,7 +13,8 @@ const outwardHook = join('bin', 'outward-action-hook.mjs');
 
 const coreOnly = '';
 
-const { JSTACK_SETUP: _inherited, ...environment } = process.env;
+// A tier id the machine sets would decide which full model ids pass, so those are put aside too.
+const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'JSTACK_SETUP' && !/^ANTHROPIC_DEFAULT_\w+_MODEL$/.test(name)));
 
 const allowed = { code: 0, stderr: '', stdout: '' };
 
@@ -159,7 +160,9 @@ test('a setup that names a rule the linter does not have is an error, not a rule
   const { code, stderr } = lint(['--worktree', '--repo', repo.root], setup);
   assert.equal(code, 2);
   assert.match(stderr, /the setup lists no-tabs, no-emdash, which this linter does not have; its rules are terse-comments, no-ai-attribution, no-new-markdown, no-empty-files, no-stray-bytes, no-em-dash/);
-  assert.equal(lint(['--worktree', '--repo', repo.root], setupFile(t, "export default (core) => ({ ...core, diffLint: 'no-em-dash' });\n")).code, 2);
+  const notAList = lint(['--worktree', '--repo', repo.root], setupFile(t, "export default (core) => ({ ...core, diffLint: 'no-em-dash' });\n"));
+  assert.equal(notAList.code, 2);
+  assert.match(notAList.stderr, /the setup must give diffLint as a list of rule names/);
 });
 
 const agentHook = join('bin', 'agent-model-hook.mjs');
