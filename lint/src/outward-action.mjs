@@ -114,14 +114,16 @@ function onlyShows({ args }) {
   return args.some((arg) => optionsThatOnlyShow.has(arg));
 }
 
-function commandVerdict(rules, toolName, text, cwd) {
+const nothingFound = { faults: [], actions: [] };
+
+function foundInCommand(rules, toolName, text, cwd) {
   const commandWords = simpleCommands(text, toolName);
   const variables = variablesSetIn(commandWords);
   const commands = commandWords.map((words) => invocation(words, variables));
-  const faults = listed(commands.flatMap((command) => faultsOf(rules, command, commands, cwd)));
-  if (faults.length > 0) return { block: [`outward-action: ${toolName} blocked. The text this command sends with git or gh breaks the rules for what goes out in your name:`, ...faults.map((fault) => `  ${fault}`)].join('\n') };
-  const actions = commands.filter((command) => !onlyShows(command)).flatMap((command) => answers(rules, 'asks', command));
-  return actions.length === 0 ? null : question('command', actions);
+  return {
+    faults: listed(commands.flatMap((command) => faultsOf(rules, command, commands, cwd))),
+    actions: commands.filter((command) => !onlyShows(command)).flatMap((command) => answers(rules, 'asks', command)),
+  };
 }
 
 // A part spelled wrong would make a rule that never answers, so it is refused here.
@@ -131,15 +133,22 @@ function ruleProblem([name, rule]) {
   return wellFormed ? [] : [`the outward-action rule ${name} must be an object holding one or more of ${partsOfARule.join(', ')}, each a function, and nothing else`];
 }
 
+// Anything else, a list or a Map for one, would read as no rules at all.
+function isAPlainObject(value) {
+  return value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype;
+}
+
 export function outwardActionCheck(namedRules) {
+  if (!isAPlainObject(namedRules)) throw new Error('the setup must give outwardAction as an object of named rules, such as { ...core.outwardAction, myRule }');
   const problems = Object.entries(namedRules).flatMap(ruleProblem);
   if (problems.length > 0) throw new Error(problems.join('; '));
   const rules = Object.values(namedRules);
   return (toolName, toolInput, cwd) => {
     const input = typeof toolInput === 'object' && toolInput !== null ? toolInput : {};
-    const actions = answers(rules, 'asksOfTool', toolName, input);
-    if (actions.length > 0) return question('call', actions);
-    if ((toolName !== 'Bash' && toolName !== 'PowerShell') || typeof input.command !== 'string') return null;
-    return commandVerdict(rules, toolName, input.command, cwd);
+    const isCommand = (toolName === 'Bash' || toolName === 'PowerShell') && typeof input.command === 'string';
+    const { faults, actions } = isCommand ? foundInCommand(rules, toolName, input.command, cwd) : nothingFound;
+    if (faults.length > 0) return { block: [`outward-action: ${toolName} blocked. The text this command sends with git or gh breaks the rules for what goes out in your name:`, ...faults.map((fault) => `  ${fault}`)].join('\n') };
+    const asked = [...answers(rules, 'asksOfTool', toolName, input), ...actions];
+    return asked.length === 0 ? null : question(isCommand ? 'command' : 'call', asked);
   };
 }

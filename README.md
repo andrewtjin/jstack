@@ -35,7 +35,7 @@ The agent-model hook is wired in `~/.claude/settings.json`, under `hooks.PreTool
 
 It lets a call through when every agent it starts has a model written in the call: a model name in quotes (`haiku`, `sonnet`, `opus`, `fable` or a full `claude-` id), a top-level `const` set to one, or a choice between those. It blocks a fork, a workflow run by name, a child `workflow()` call, and any `agent()` whose options are not written out in the call, because none of those can be read.
 
-A full id must be the one this machine runs for its tier: where `ANTHROPIC_DEFAULT_OPUS_MODEL` is `claude-opus-5-5`, the hook blocks `claude-opus-4-8` and says to write `opus`. The tier settings are the one place a version is written. An agent on a tier the setup lists in `modelsThatNeedAGo` (`fable` in the core) is not blocked. The hook answers `ask`, so the call goes to a permission prompt and each such run gets its own go.
+A full id must be the one this machine runs for its tier: where `ANTHROPIC_DEFAULT_OPUS_MODEL` is `claude-opus-5-5`, the hook blocks `claude-opus-4-8` and says to write `opus`. The tier settings are the one place a version is written. An agent on a tier the setup lists in `modelsThatNeedAGo` (`fable` in the core) is not blocked; a model is on a tier when the tier is a word in its name, as in `fable` or `claude-fable-5-2`. The hook answers `ask`, so the call goes to a permission prompt and each such run gets its own go.
 
 It guards against a model left out in good faith. It does not follow code built to hide a call (`eval`, a lookup on `globalThis`), and it does not look at skills that run in a subagent.
 
@@ -101,11 +101,11 @@ export const deployQueue = {
 | Function | It is given | It returns |
 |---|---|---|
 | `asks(command)` | One shell command, already split: `program` (its name in lower case, without a folder or `.exe`), `args` (its words), and `first` and `second` (its first two words that are not options) | `{ does, rule }` to send the call to a permission prompt that says what it does and which rule wants it asked, or `null` |
-| `asksOfTool(toolName, input)` | Any tool call the hook is wired on | The same |
+| `asksOfTool(toolName, input)` | Any tool call the hook is wired on, a shell call included | The same; on a shell call it is put beside what `asks` finds, and a fault still blocks |
 | `faultInText(text, { withGh })` | The text a `git` or `gh` command sends; `withGh` is false for a commit, tag, merge or note | A sentence naming the fault, which blocks the call, or `null` |
 
 Keep a setup on a branch of its own that only adds files under `lint/setup/`. Merging `main` into it then never conflicts, and `node release/release.mjs` run on that branch makes the core and the setup live together. Tests beside the rules (`lint/setup/*.test.mjs`) run with the linter's own at each release. A release from a tree with no setup, `main` for instance, is refused while the live copy runs one, so a setup's rules never stop running unnoticed; `--without-setup` releases it anyway. The `setup/andrewtjin` branch is one such setup.
 
-A setup that cannot be loaded, leaves a part out, names a linter rule that does not exist or holds a rule with a part spelled wrong makes the outward-action hook, the agent-model hook and the linter block until it is fixed, instead of running without its rules. `JSTACK_SETUP` names another setup file to use in its place; set to nothing, it runs the core alone, which is how the core's tests give the same result on every branch.
+A setup that cannot be loaded, leaves a part out or returns a part no hook reads makes the outward-action hook, the agent-model hook and the linter all block until it is fixed, instead of running without its rules. A `lint/setup` folder with no `index.mjs` in it counts as a setup that cannot be loaded. A part that holds something wrong blocks the one that reads it: a linter rule that does not exist, a name that is not a tier, outward-action rules given as anything but an object of named rules, or a rule with a function spelled wrong. `JSTACK_SETUP` names another setup file to use in its place; set to nothing, it runs the core alone, which is how the core's tests give the same result on every branch.
 
 The linter's rules can be chosen but not added to. The skill-text and recommendation hooks hold one rule each; leave one unwired to turn it off.
