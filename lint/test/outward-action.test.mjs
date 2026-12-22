@@ -285,7 +285,7 @@ test('a publish is seen past an option that takes a value, and a dry run or a he
 
 test('a comment is not read as words, so a quote mark in one hides nothing', () => {
   assertAsks(bash("# don't forget CI\ngit push --force origin main\necho 'done'"), /overwrites or deletes history on a remote/);
-  assertAsks(powershell("# Andrew's branch\ngit push --force origin main\nWrite-Host 'ok'"), /overwrites or deletes history on a remote/);
+  assertAsks(powershell("# the release branch\ngit push --force origin main\nWrite-Host 'ok'"), /overwrites or deletes history on a remote/);
   assertAsks(bash('git push --force origin feat#2'), /overwrites or deletes history on a remote/);
   assert.deepEqual(bash('ls # then git push --force; npm publish'), allowed);
 });

@@ -42,7 +42,7 @@ function words(count) {
 }
 
 test('an edit that adds a date to the body is blocked, and the message names the date and the fix', () => {
-  const { code, stderr } = edit(`${frontmatter}Mark the cue.\n`, 'Mark the cue.', 'Mark the cue (Andrew, 11/8/26: "the for two rule stands").');
+  const { code, stderr } = edit(`${frontmatter}Mark the cue.\n`, 'Mark the cue.', 'Mark the cue (Sam, 11/8/26: "the for two rule stands").');
   assert.equal(code, 2);
   assert.match(stderr, /^skill-text: Edit blocked\./);
   assert.match(stderr, /11\/8\/26/);
