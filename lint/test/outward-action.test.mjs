@@ -10,12 +10,15 @@ const hookPath = fileURLToPath(new URL('../bin/outward-action-hook.mjs', import.
 
 const allowed = { code: 0, stderr: '', stdout: '' };
 
+// These tests judge the core rules, whatever setup the checkout they run in has.
+const coreAlone = { ...process.env, JSTACK_SETUP: '' };
+
 const trailer = 'Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>';
 
 const generatedWith = '\u{1F916} Generated with [Claude Code](https://claude.com/claude-code)';
 
 function hookOnInput(input) {
-  const run = spawnSync(process.execPath, [hookPath], { input, encoding: 'utf8' });
+  const run = spawnSync(process.execPath, [hookPath], { input, encoding: 'utf8', env: coreAlone });
   return { code: run.status, stderr: run.stderr, stdout: run.stdout };
 }
 
