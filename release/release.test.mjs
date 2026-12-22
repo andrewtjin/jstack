@@ -64,8 +64,8 @@ function makeSource(t) {
     git('commit', '-q', '-m', message);
   };
   const remove = (path) => rmSync(join(root, path));
-  const release = (extraEnvironment = {}) => {
-    const result = spawnSync(process.execPath, [releasePath, '--source', root, '--to', live], { env: { ...gitEnv, ...extraEnvironment }, encoding: 'utf8' });
+  const release = (extraEnvironment = {}, flags = []) => {
+    const result = spawnSync(process.execPath, [releasePath, '--source', root, '--to', live, ...flags], { env: { ...gitEnv, ...extraEnvironment }, encoding: 'utf8' });
     return { code: result.status, output: result.stdout + result.stderr };
   };
   git('init', '-q', '-b', 'main');
@@ -211,4 +211,27 @@ test('release: a later release replaces the live copy and keeps the one before i
   assert.equal(released.code, 0, released.output);
   assert.equal(marker(source.live), 'two');
   assert.equal(marker(`${source.live}.prev`), 'one');
+});
+
+test('release: a tree with no setup is refused over a live copy that runs one, unless told to drop it', (t) => {
+  const source = makeSource(t);
+  source.write('lint/setup/index.mjs', 'export default (core) => core;\n');
+  source.commit('a setup');
+  assert.equal(source.release().code, 0);
+  source.write('lint/setup/index.mjs', 'export default (core) => ({ ...core });\n');
+  source.write('lint/marker.txt', 'two');
+  source.commit('the setup changed');
+  assert.equal(source.release().code, 0);
+  source.remove('lint/setup/index.mjs');
+  source.write('lint/marker.txt', 'three');
+  source.commit('the core alone');
+  const refused = source.release();
+  assert.equal(refused.code, 1, refused.output);
+  assert.match(refused.output, /the live copy runs a setup \(lint\/setup\) and [0-9a-f]{7,} has none, so the rules it adds would stop running/);
+  assert.equal(marker(source.live), 'two');
+  assert.equal(existsSync(`${source.live}.next`), false);
+  const dropped = source.release({}, ['--without-setup']);
+  assert.equal(dropped.code, 0, dropped.output);
+  assert.equal(marker(source.live), 'three');
+  assert.equal(existsSync(join(source.live, 'lint', 'setup')), false);
 });

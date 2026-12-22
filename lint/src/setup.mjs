@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { irreversibleOnGitHub } from './outward/github.mjs';
 import { packagePublish } from './outward/publish.mjs';
@@ -12,16 +12,20 @@ export const core = {
   outwardAction: { irreversibleOnGitHub, packagePublish, billableRunpod, noAttributionInSentText, noEmDashInGitHubText },
 };
 
-const ownSetup = fileURLToPath(new URL('../setup/index.mjs', import.meta.url));
+const ownFolder = fileURLToPath(new URL('../setup', import.meta.url));
 
 // JSTACK_SETUP names another setup file; set to nothing, it leaves the core as it is.
 export async function loadSetup() {
-  const path = process.env.JSTACK_SETUP ?? (existsSync(ownSetup) ? ownSetup : '');
+  // The folder decides, so a setup whose file has another name fails to load and is not skipped.
+  const path = process.env.JSTACK_SETUP ?? (existsSync(ownFolder) ? join(ownFolder, 'index.mjs') : '');
   if (path === '') return core;
   const { default: setup } = await import(pathToFileURL(resolve(path)).href);
   if (typeof setup !== 'function') throw new Error(`the setup ${path} must export by default a function that takes the core rules and returns the rules to run`);
   const chosen = setup(core);
-  const missing = Object.keys(core).filter((part) => chosen?.[part] === undefined);
+  const parts = Object.keys(core);
+  const missing = parts.filter((part) => chosen?.[part] === undefined);
   if (missing.length > 0) throw new Error(`the setup ${path} returns no ${missing.join(', ')}; spread the core it is given and change only what differs`);
+  const unread = Object.keys(chosen).filter((part) => !parts.includes(part));
+  if (unread.length > 0) throw new Error(`the setup ${path} returns ${unread.join(', ')}, which no hook reads; the parts are ${parts.join(', ')}`);
   return chosen;
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -106,6 +106,8 @@ test('a checkout runs the setup in its own lint/setup folder, and JSTACK_SETUP s
   writeFileSync(join(root, 'setup', 'index.mjs'), withDeploy);
   assertAsks(bash('deploy production', { root }), /deploys to production/);
   assert.deepEqual(bash('deploy production', { root, setup: coreOnly }), allowed);
+  renameSync(join(root, 'setup', 'index.mjs'), join(root, 'setup', 'index.js'));
+  assertBlocks(bash('ls', { root }), /the check itself failed \(Cannot find module .*setup[\\/]+index\.mjs/);
 });
 
 const linterRules = ['terse-comments', 'no-ai-attribution', 'no-new-markdown', 'no-empty-files', 'no-stray-bytes', 'no-em-dash'];
@@ -184,4 +186,55 @@ test('a setup chooses which models need a go for each run', (t) => {
   assert.deepEqual(hook('Workflow', { script }, { setup: coreOnly, bin: agentHook }), allowed);
   assertBlocks(hook('Agent', { prompt: 'p' }, { setup: none, bin: agentHook }), /the call sets no model/);
   assertBlocks(agentOn('sonnet', setupFile(t, "export default (core) => ({ ...core, modelsThatNeedAGo: 'fable' });\n")), /the setup must give modelsThatNeedAGo as a list of tiers/);
+});
+
+test('a setup that leaves out one part, or adds a part no hook reads, blocks every hook that loads it', (t) => {
+  const repo = makeRepo(t);
+  const mistakes = [
+    ['export default ({ diffLint, ...rest }) => rest;\n', /returns no diffLint; spread the core it is given/],
+    ['export default ({ modelsThatNeedAGo, ...rest }) => rest;\n', /returns no modelsThatNeedAGo; spread the core it is given/],
+    [`${deployRule}\nexport default (core) => ({ ...core, outwardActions: { ...core.outwardAction, deploy } });\n`, /returns outwardActions, which no hook reads; the parts are diffLint, modelsThatNeedAGo, outwardAction/],
+    ["export default (core) => ({ ...core, modelThatNeedAGo: ['fable', 'opus'], difflint: [] });\n", /returns modelThatNeedAGo, difflint, which no hook reads/],
+  ];
+  for (const [text, reason] of mistakes) {
+    const setup = setupFile(t, text);
+    assertBlocks(bash('ls', { setup }), reason);
+    assertBlocks(agentOn('sonnet', setup), reason);
+    const linted = lint(['--worktree', '--repo', repo.root], setup);
+    assert.equal(linted.code, 2, text);
+    assert.match(linted.stderr, reason);
+  }
+});
+
+test('outward-action rules given as anything but an object of named rules block, instead of leaving no rule running', (t) => {
+  const wrong = ['[]', "''", '1', 'true', 'new Map(Object.entries(core.outwardAction))', 'new Set(Object.values(core.outwardAction))', '(rules) => rules', 'Object.create(core.outwardAction)', 'Object.values(core.outwardAction)'];
+  for (const value of wrong) {
+    const setup = setupFile(t, `export default (core) => ({ ...core, outwardAction: ${value} });\n`);
+    assertBlocks(bash('git push --force origin main', { setup }), /the setup must give outwardAction as an object of named rules/);
+  }
+  assert.deepEqual(bash('git push --force origin main', { setup: setupFile(t, 'export default (core) => ({ ...core, outwardAction: {} });\n') }), allowed);
+});
+
+test('a setup rule that asks about a shell call neither hides what other rules ask nor turns a block into a question', (t) => {
+  const rule = "const prod = { asksOfTool: (toolName, input) => (toolName === 'Bash' && /prod/.test(input.command) ? { does: 'runs a shell command that mentions prod', rule: 'Prod needs your word.' } : null) };";
+  const setup = setupFile(t, `${rule}\nexport default (core) => ({ ...core, outwardAction: { ...core.outwardAction, prod } });\n`);
+  assertBlocks(bash('cd prod && git commit -m "x" -m "Co-Authored-By: Claude <noreply@anthropic.com>"', { setup }), /credits a code-generation tool/);
+  assertAsks(bash('cd prod && git push --force origin main', { setup }), /^outward-action: this command runs a shell command that mentions prod and overwrites or deletes history on a remote\. Prod needs your word\. What cannot be undone on GitHub needs your word\.$/);
+  assertAsks(bash('cd prod && ls', { setup }), /^outward-action: this command runs a shell command that mentions prod\. Prod needs your word\.$/);
+  assert.deepEqual(bash('cd staging && ls', { setup }), allowed);
+});
+
+test('a name that is not a tier in the models that need a go blocks, instead of never matching', (t) => {
+  for (const tier of ["'Fable'", "'claude-fable-5-2'", "'fabel'", "'fable '", '1']) {
+    const setup = setupFile(t, `export default (core) => ({ ...core, modelsThatNeedAGo: [${tier}] });\n`);
+    assertBlocks(agentOn('fable', setup), /in modelsThatNeedAGo, which is no tier; the tiers are haiku, sonnet, opus, fable/);
+  }
+});
+
+test('a model needs a go when its tier is a word anywhere in its name', (t) => {
+  for (const model of ['claude-fable', 'claude-fable[1m]', 'claude-5-fable-20261201']) assertAsks(agentOn(model, coreOnly), /would start an agent on fable/);
+  assert.deepEqual(agentOn('claude-fabled-1', coreOnly), allowed);
+  const opus = setupFile(t, "export default (core) => ({ ...core, modelsThatNeedAGo: ['opus'] });\n");
+  assertAsks(agentOn('claude-3-opus-20240229', opus), /would start an agent on opus/);
+  assert.deepEqual(agentOn('fable', opus), allowed);
 });

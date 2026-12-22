@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { modelNameProblem, tierOf } from './model-name.mjs';
+import { modelNameProblem, tierOf, tiers } from './model-name.mjs';
 
 const mostProblemsListed = 20;
 
@@ -51,7 +51,9 @@ function question(toolName, tiers, places) {
 }
 
 export function dispatchCheck(modelsThatNeedAGo) {
-  if (!Array.isArray(modelsThatNeedAGo)) throw new Error('the setup must give modelsThatNeedAGo as a list of tiers, such as fable');
+  if (!Array.isArray(modelsThatNeedAGo)) throw new Error(`the setup must give modelsThatNeedAGo as a list of tiers; the tiers are ${tiers.join(', ')}`);
+  const unknown = modelsThatNeedAGo.filter((tier) => !tiers.includes(tier));
+  if (unknown.length > 0) throw new Error(`the setup lists ${unknown.join(', ')} in modelsThatNeedAGo, which is no tier; the tiers are ${tiers.join(', ')}`);
   const needsAGo = (model) => modelsThatNeedAGo.includes(tierOf(model));
   return async (toolName, toolInput, cwd) => {
     const input = typeof toolInput === 'object' && toolInput !== null ? toolInput : {};

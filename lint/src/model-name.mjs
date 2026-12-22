@@ -8,8 +8,12 @@ export function isModelName(value) {
   return typeof value === 'string' && modelName.test(value);
 }
 
+export const tiers = ['haiku', 'sonnet', 'opus', 'fable'];
+
+const tierWord = new RegExp(`\\b(${tiers.join('|')})\\b`);
+
 export function tierOf(name) {
-  return name.match(/^(?:claude-)?(haiku|sonnet|opus|fable)\b/)?.[1];
+  return name.match(tierWord)?.[1];
 }
 
 export function modelNameProblem(value) {
