@@ -122,7 +122,13 @@ export async function stop(dir) {
     while (isAlive(pid) && Date.now() < deadline) await sleep(200);
     if (isAlive(pid)) return { ok: false, wasRunning, gone: false, killOutput, detail: `pid ${pid} still alive after kill` };
   }
-  const holders = listeningPids(port);
+  // Windows lists a port against a process for a moment after it has died.
+  const settledBy = Date.now() + 3_000;
+  let holders = listeningPids(port);
+  while (holders.length > 0 && !holders.some(isAlive) && Date.now() < settledBy) {
+    await sleep(100);
+    holders = listeningPids(port);
+  }
   if (holders.length > 0) return { ok: false, wasRunning, gone: true, killOutput, detail: `port ${port} still held by ${holders.join(', ')}` };
   return { ok: true, wasRunning, gone: true, killOutput, detail: `pid ${pid} gone, port ${port} free` };
 }
