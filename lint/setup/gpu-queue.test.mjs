@@ -42,7 +42,7 @@ test('the question says which change to the GPU queue the command makes', () => 
 });
 
 test('queueing, following and cancelling a GPU job does not ask', () => {
-  for (const command of ['gpu status', 'gpu wait 3', 'gpu cancel 3', 'gpu run --name first --mins 5 -- python train.py', 'gpu run --name a --mins 5 -- first pause']) assert.deepEqual(bash(command), allowed, command);
+  for (const command of ['gpu status', 'gpu wait 3', 'gpu cancel 3', 'gpu run --name first --mins 5 -- python train.py', 'gpu run --name a --mins 5 -- first pause', 'docker pause web', 'echo resume']) assert.deepEqual(bash(command), allowed, command);
 });
 
 test('the core rules run beside it: this setup is the core with the GPU queue rule added and nothing taken away', async () => {
