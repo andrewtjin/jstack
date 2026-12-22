@@ -125,7 +125,8 @@ function repoBreakingEveryLinterRule(t) {
 }
 
 function lint(args, setup, input = '') {
-  const run = spawnSync(process.execPath, [cliPath, ...args], { input, encoding: 'utf8', env: { ...isolatedGitEnv, JSTACK_SETUP: setup } });
+  const { JSTACK_SETUP: _pinned, ...ownSetup } = isolatedGitEnv;
+  const run = spawnSync(process.execPath, [cliPath, ...args], { input, encoding: 'utf8', env: setup === undefined ? ownSetup : { ...isolatedGitEnv, JSTACK_SETUP: setup } });
   const rules = new Set([...run.stdout.matchAll(/^[0-9a-f]{7}:.+:\d+: ([a-z-]+): /gm)].map(([, rule]) => rule));
   return { code: run.status, stderr: run.stderr, rules: linterRules.filter((rule) => rules.has(rule)) };
 }
@@ -237,4 +238,11 @@ test('a model needs a go when its tier is a word anywhere in its name', (t) => {
   const opus = setupFile(t, "export default (core) => ({ ...core, modelsThatNeedAGo: ['opus'] });\n");
   assertAsks(agentOn('claude-3-opus-20240229', opus), /would start an agent on opus/);
   assert.deepEqual(agentOn('fable', opus), allowed);
+});
+
+test('the setup this checkout holds, if it holds one, loads in each program that reads it, so a broken one is not released', (t) => {
+  const message = join(scratch(t), 'COMMIT_EDITMSG');
+  writeFileSync(message, 'Add the parser\n');
+  const own = undefined;
+  assert.deepEqual([bash('cd src', { setup: own }).code, agentOn('haiku', own).code, lint(['--message-file', message], own).code], [0, 0, 0]);
 });
