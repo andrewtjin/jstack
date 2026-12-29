@@ -132,7 +132,11 @@ test('stop succeeds after the program exited and screen reports the exit code', 
 test('stop removes a session whose host is gone', (t) => {
   ok('start', 'orphan', '--', node, '-i');
   const { pid, hostPid } = JSON.parse(fs.readFileSync(path.join(stateDir, 'orphan.json'), 'utf8'));
-  t.after(() => assert.ok(gone(pid), 'the program this test started is still running'));
+  // On Windows the program outlives its killed host and locks the folder it runs in.
+  t.after(() => {
+    if (alive(pid)) process.kill(pid, 'SIGKILL');
+    assert.ok(gone(pid), 'the program this test started is still running');
+  });
   process.kill(hostPid);
   gone(hostPid);
   assert.match(ok('list'), /^orphan\t-\tunreachable$/m);
