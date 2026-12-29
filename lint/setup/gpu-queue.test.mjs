@@ -20,10 +20,12 @@ test('queueing, following and cancelling a GPU job does not ask', () => {
   for (const command of ['gpu status', 'gpu wait 3', 'gpu cancel 3', 'gpu run --name first --mins 5 -- python train.py', 'gpu run --name a --mins 5 -- first pause', 'docker pause web', 'echo resume']) assert.deepEqual(bash(command), allowed, command);
 });
 
-test('the core rules run beside it: this setup is the core with the GPU queue rule added and nothing taken away', async () => {
+test('the core rules run beside it: this setup is the core with the GPU queue rule added and only the RunPod rule changed', async () => {
   delete process.env.JSTACK_SETUP;
-  const { outwardAction: { gpuQueue, ...coreRules }, ...otherParts } = await loadSetup();
-  assert.deepEqual({ ...otherParts, outwardAction: coreRules }, core);
+  const { outwardAction: { gpuQueue, billableRunpod, ...coreRules }, ...otherParts } = await loadSetup();
+  const { billableRunpod: strict, ...coreRulesKept } = core.outwardAction;
+  assert.deepEqual({ ...otherParts, outwardAction: coreRules }, { ...core, outwardAction: coreRulesKept });
+  assert.deepEqual(Object.keys(billableRunpod), Object.keys(strict));
   assert.deepEqual(Object.keys(gpuQueue), ['asks']);
   assertAsks(bash('gpu pause && git push --force origin main'), /pauses the GPU queue and overwrites or deletes history on a remote\. Other sessions.*What cannot be undone on GitHub needs your word\.$/);
 });
