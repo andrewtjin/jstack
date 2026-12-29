@@ -1,38 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { core, loadSetup } from '../src/setup.mjs';
-
-const hookPath = fileURLToPath(new URL('../bin/outward-action-hook.mjs', import.meta.url));
-
-// These tests judge the setup in this folder, so one named from outside is put aside.
-const { JSTACK_SETUP: _elsewhere, ...thisCheckout } = process.env;
-
-const allowed = { code: 0, stderr: '', stdout: '' };
+import { allowed, assertAsks, bash, hook } from './run-hook.mjs';
 
 const reason = /Other sessions wait in the same GPU queue, so its order and its pauses are yours to decide\.$/;
 
-function hook(tool_name, command) {
-  const input = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name, tool_input: { command }, cwd: process.cwd() });
-  const run = spawnSync(process.execPath, [hookPath], { input, encoding: 'utf8', env: thisCheckout });
-  return { code: run.status, stderr: run.stderr, stdout: run.stdout };
-}
-
-function bash(command) {
-  return hook('Bash', command);
-}
-
-function assertAsks(run, pattern, label) {
-  assert.deepEqual([run.code, run.stderr], [0, ''], label);
-  const { permissionDecision, permissionDecisionReason } = JSON.parse(run.stdout).hookSpecificOutput;
-  assert.equal(permissionDecision, 'ask', label);
-  assert.match(permissionDecisionReason, pattern, label);
-}
-
 test('a change to the order or the pauses of the GPU queue asks', () => {
   for (const command of ['gpu first 3', 'gpu.exe first 3', 'C:/Users/x/.cargo/bin/gpu.exe pause --stop', 'gpu pause', 'cd /tmp && gpu resume', 'id=3; gpu first $id']) assertAsks(bash(command), reason, command);
-  assertAsks(hook('PowerShell', '& "C:\\Users\\x\\.cargo\\bin\\gpu.exe" first 3'), reason);
+  assertAsks(hook('PowerShell', { command: '& "C:\\Users\\x\\.cargo\\bin\\gpu.exe" first 3' }), reason);
 });
 
 test('the question says which change to the GPU queue the command makes', () => {
