@@ -31,6 +31,12 @@ const alive = (pid) => {
   }
 };
 
+const gone = (pid) => {
+  const deadline = Date.now() + 5000;
+  while (alive(pid) && Date.now() < deadline);
+  return !alive(pid);
+};
+
 const untilExited = (name) => {
   const deadline = Date.now() + 10000;
   for (let s = info(name); Date.now() < deadline; s = info(name)) if (s.exited) return s;
@@ -123,12 +129,12 @@ test('stop succeeds after the program exited and screen reports the exit code', 
   assert.equal(term('screen', 'done').status, 2);
 });
 
-test('stop removes a session whose host is gone', () => {
+test('stop removes a session whose host is gone', (t) => {
   ok('start', 'orphan', '--', node, '-i');
-  const { hostPid } = JSON.parse(fs.readFileSync(path.join(stateDir, 'orphan.json'), 'utf8'));
+  const { pid, hostPid } = JSON.parse(fs.readFileSync(path.join(stateDir, 'orphan.json'), 'utf8'));
+  t.after(() => assert.ok(gone(pid), 'the program this test started is still running'));
   process.kill(hostPid);
-  const deadline = Date.now() + 5000;
-  while (alive(hostPid) && Date.now() < deadline);
+  gone(hostPid);
   assert.match(ok('list'), /^orphan\t-\tunreachable$/m);
   assert.match(ok('stop', 'orphan'), /no longer running/);
   assert.equal(term('screen', 'orphan').status, 2);
